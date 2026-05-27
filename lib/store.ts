@@ -1,0 +1,118 @@
+// Single Zustand store, organised by concern (see DOCUMENTACAO_TECNICA §8 for
+// the WebSIG pattern — same shape, much smaller surface).
+
+import { create } from "zustand";
+import type {
+  DrawMode,
+  DrawnFeature,
+  PolygonResults,
+  LayerVisibility,
+  LayerOpacity,
+} from "@/types";
+import { RASTER_LAYERS, VECTOR_LAYERS } from "@/config/layers";
+
+interface StoreState {
+  // ─── Drawing ──────────────────────────────────────────────────────────────
+  drawMode: DrawMode;
+  drawnFeature: DrawnFeature | null;
+  setDrawMode: (mode: DrawMode) => void;
+  setDrawnFeature: (f: DrawnFeature | null) => void;
+  clearDrawing: () => void;
+
+  // ─── Results ──────────────────────────────────────────────────────────────
+  results: PolygonResults | null;
+  resultsLoading: boolean;
+  setResults: (r: PolygonResults | null) => void;
+  updateResults: (patch: Partial<PolygonResults>) => void;
+  setResultsLoading: (loading: boolean) => void;
+
+  // ─── Selection (municipality clicked / searched) ──────────────────────────
+  selectedMunCode: string | null;
+  setSelectedMunCode: (code: string | null) => void;
+
+  // ─── Layers (visibility, opacity, tile URLs) ──────────────────────────────
+  layerVisibility: LayerVisibility;
+  layerOpacity: LayerOpacity;
+  rasterTileUrls: Record<string, string>;
+  rasterLoading: Record<string, boolean>;
+  rasterError: Record<string, string | null>;
+  toggleLayer: (id: string) => void;
+  setOpacity: (id: string, opacity: number) => void;
+  setRasterTileUrl: (id: string, url: string | null) => void;
+  setRasterLoading: (id: string, loading: boolean) => void;
+  setRasterError: (id: string, error: string | null) => void;
+
+  // ─── UI ───────────────────────────────────────────────────────────────────
+  layersPanelOpen: boolean;
+  toggleLayersPanel: () => void;
+  setLayersPanelOpen: (open: boolean) => void;
+
+  // ─── Export ───────────────────────────────────────────────────────────────
+  exporting: boolean;
+  setExporting: (exporting: boolean) => void;
+}
+
+const initialVisibility: LayerVisibility = {};
+const initialOpacity: LayerOpacity = {};
+for (const v of VECTOR_LAYERS) {
+  initialVisibility[v.id] = v.defaultVisible;
+  initialOpacity[v.id] = v.defaultOpacity;
+}
+for (const r of RASTER_LAYERS) {
+  initialVisibility[r.id] = r.defaultVisible;
+  initialOpacity[r.id] = r.defaultOpacity;
+}
+
+export const useStore = create<StoreState>((set) => ({
+  drawMode: "idle",
+  drawnFeature: null,
+  setDrawMode: (drawMode) => set({ drawMode }),
+  setDrawnFeature: (drawnFeature) => set({ drawnFeature }),
+  clearDrawing: () =>
+    set({ drawnFeature: null, results: null, drawMode: "idle" }),
+
+  results: null,
+  resultsLoading: false,
+  setResults: (results) => set({ results }),
+  updateResults: (patch) =>
+    set((state) =>
+      state.results ? { results: { ...state.results, ...patch } } : {}
+    ),
+  setResultsLoading: (resultsLoading) => set({ resultsLoading }),
+
+  selectedMunCode: null,
+  setSelectedMunCode: (selectedMunCode) => set({ selectedMunCode }),
+
+  layerVisibility: initialVisibility,
+  layerOpacity: initialOpacity,
+  rasterTileUrls: {},
+  rasterLoading: {},
+  rasterError: {},
+  toggleLayer: (id) =>
+    set((state) => ({
+      layerVisibility: {
+        ...state.layerVisibility,
+        [id]: !state.layerVisibility[id],
+      },
+    })),
+  setOpacity: (id, opacity) =>
+    set((state) => ({ layerOpacity: { ...state.layerOpacity, [id]: opacity } })),
+  setRasterTileUrl: (id, url) =>
+    set((state) => {
+      const next = { ...state.rasterTileUrls };
+      if (url === null) delete next[id];
+      else next[id] = url;
+      return { rasterTileUrls: next };
+    }),
+  setRasterLoading: (id, loading) =>
+    set((state) => ({ rasterLoading: { ...state.rasterLoading, [id]: loading } })),
+  setRasterError: (id, error) =>
+    set((state) => ({ rasterError: { ...state.rasterError, [id]: error } })),
+
+  layersPanelOpen: false,
+  toggleLayersPanel: () => set((state) => ({ layersPanelOpen: !state.layersPanelOpen })),
+  setLayersPanelOpen: (layersPanelOpen) => set({ layersPanelOpen }),
+
+  exporting: false,
+  setExporting: (exporting) => set({ exporting }),
+}));

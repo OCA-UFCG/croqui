@@ -32,6 +32,12 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
+
+# never commit service-account credentials
+*service-account*.json
+*credentials*.json
+gen-lang-client-*.json
 
 # vercel
 .vercel
