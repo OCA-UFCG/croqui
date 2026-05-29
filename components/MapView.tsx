@@ -3,23 +3,24 @@
 import { useEffect, useRef } from "react";
 import maplibregl, {
   type Map as MaplibreMap,
-  type GeoJSONSource,
   type MapMouseEvent,
 } from "maplibre-gl";
 import MapboxDraw from "@mapbox/mapbox-gl-draw";
 import bbox from "@turf/bbox";
 
-import { BASEMAP_STYLE, MAP_INIT, MUNICIPIOS_META } from "@/config/map";
+import { BLANK_STYLE, MAP_INIT, MUNICIPIOS_META } from "@/config/map";
+import { getBasemap } from "@/config/basemaps";
 import { theme } from "@/config/theme";
 import { useStore } from "@/lib/store";
 import type { DrawnFeature, MunicipiosCollection } from "@/types";
-import { IDT_BRASIL } from "@/config/layers";
-import { fetchIdtTileUrl } from "@/lib/fetchIdtStats";
+import { IDT_CAATINGA } from "@/config/layers";
+import { registerIdtCog, idtCogUrl } from "@/lib/idtCog";
 import { setMapInstance } from "@/lib/mapInstance";
 import { SearchBar } from "./SearchBar";
 import { DrawToolbar } from "./DrawToolbar";
 import { LayersPanel } from "./LayersPanel";
 import { FloatingLegend } from "./FloatingLegend";
+import { BasemapSwitcher } from "./BasemapSwitcher";
 
 // ─── MapLibre / mapbox-gl-draw compat shim ──────────────────────────────────
 // MapboxDraw was built for mapbox-gl-js classnames; MapLibre renames them.
@@ -41,9 +42,38 @@ const MUN_FILL_LAYER = "municipios-c5-fill";
 const MUN_OUTLINE_LAYER = "municipios-c5-outline";
 const MUN_HIGHLIGHT_LAYER = "municipios-c5-highlight";
 
-const IDT_LAYER_ID = "idt-brasil-2021"; // matches config/layers.ts id
-const IDT_SOURCE_ID = "idt-brasil-2021";
-const IDT_RASTER_LAYER = "idt-brasil-2021-raster";
+const IDT_LAYER_ID = IDT_CAATINGA.id; // matches config/layers.ts id
+const IDT_SOURCE_ID = "idt-caatinga-cog";
+const IDT_RASTER_LAYER = "idt-caatinga-raster";
+
+const BASEMAP_SOURCE_ID = "basemap";
+const BASEMAP_LAYER_ID = "basemap-raster";
+
+/**
+ * Run `cb` as soon as the map can accept addSource/addLayer — i.e. once
+ * `isStyleLoaded()` is true. Polls instead of relying on a single event:
+ *   - `once("load")` never re-fires if load already happened (toggling a layer
+ *     after the map loaded would hang).
+ *   - the last `styledata` can fire *before* `isStyleLoaded()` flips true.
+ *   - `idle` may never fire if the map is wedged (e.g. transform stuck at 0×0).
+ * Polling sidesteps all three. Gives up silently after ~15 s.
+ */
+function whenStyleReady(map: MaplibreMap, cb: () => void): void {
+  if (map.isStyleLoaded()) {
+    cb();
+    return;
+  }
+  let tries = 0;
+  const id = window.setInterval(() => {
+    if (map.isStyleLoaded()) {
+      window.clearInterval(id);
+      cb();
+    } else if (tries++ > 150) {
+      window.clearInterval(id);
+    }
+  }, 100);
+}
+
 
 interface MapViewProps {
   municipios: MunicipiosCollection | null;
@@ -61,13 +91,12 @@ export function MapView({ municipios }: MapViewProps) {
   const clearSignal = useStore((s) => s.drawnFeature); // re-render trigger only
   const setSelectedMunCode = useStore((s) => s.setSelectedMunCode);
   const selectedMunCode = useStore((s) => s.selectedMunCode);
+  const pendingImport = useStore((s) => s.pendingImport);
+  const setPendingImport = useStore((s) => s.setPendingImport);
 
   const layerVisibility = useStore((s) => s.layerVisibility);
   const layerOpacity = useStore((s) => s.layerOpacity);
-  const rasterTileUrls = useStore((s) => s.rasterTileUrls);
-  const setRasterTileUrl = useStore((s) => s.setRasterTileUrl);
-  const setRasterLoading = useStore((s) => s.setRasterLoading);
-  const setRasterError = useStore((s) => s.setRasterError);
+  const basemapId = useStore((s) => s.basemapId);
 
   // ─── Init map once ─────────────────────────────────────────────────────────
   useEffect(() => {
@@ -92,10 +121,11 @@ export function MapView({ municipios }: MapViewProps) {
     } as any;
 
     maplibregl.prewarm();
+    registerIdtCog(); // adds the cog:// protocol + IDT color function (idempotent)
 
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: BASEMAP_STYLE,
+      style: BLANK_STYLE,
       center: MAP_INIT.center,
       zoom: MAP_INIT.zoom,
       minZoom: MAP_INIT.minZoom,
@@ -110,6 +140,13 @@ export function MapView({ municipios }: MapViewProps) {
 
     mapRef.current = map;
     setMapInstance(map);
+    // In some embed/preview layouts the map is constructed before the container
+    // has its final size, leaving the transform at 0×0 so no tiles are ever
+    // requested and the style never finishes loading. Nudge resize a few times
+    // early on to recompute the transform.
+    const resizeKicks = [0, 150, 400, 1000, 2000].map((d) =>
+      window.setTimeout(() => map.resize(), d)
+    );
 
     // ─── Controls (top-right) ────────────────────────────────────────────────
     map.addControl(new maplibregl.NavigationControl({ showCompass: true }), "top-right");
@@ -162,6 +199,7 @@ export function MapView({ municipios }: MapViewProps) {
     });
 
     return () => {
+      resizeKicks.forEach((t) => window.clearTimeout(t));
       setMapInstance(null);
       map.remove();
       mapRef.current = null;
@@ -169,6 +207,37 @@ export function MapView({ municipios }: MapViewProps) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // ─── Basemap raster (swap on basemapId change, kept at the bottom) ────────
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const basemap = getBasemap(basemapId);
+
+    const applyBasemap = () => {
+      if (map.getLayer(BASEMAP_LAYER_ID)) map.removeLayer(BASEMAP_LAYER_ID);
+      if (map.getSource(BASEMAP_SOURCE_ID)) map.removeSource(BASEMAP_SOURCE_ID);
+
+      map.addSource(BASEMAP_SOURCE_ID, {
+        type: "raster",
+        tiles: [basemap.url],
+        tileSize: 256,
+        attribution: basemap.attribution,
+        maxzoom: basemap.maxZoom,
+      });
+      // Insert just above the background layer so every other layer (municípios,
+      // IDT, drawing) stays on top.
+      const beforeId = map.getLayer("background")
+        ? map.getStyle().layers.find((l) => l.id !== "background")?.id
+        : map.getStyle().layers[0]?.id;
+      map.addLayer(
+        { id: BASEMAP_LAYER_ID, type: "raster", source: BASEMAP_SOURCE_ID },
+        beforeId
+      );
+    };
+
+    whenStyleReady(map, applyBasemap);
+  }, [basemapId]);
 
   // ─── Add municipios source/layer once data + style are ready ──────────────
   useEffect(() => {
@@ -229,6 +298,8 @@ export function MapView({ municipios }: MapViewProps) {
 
       // ─── Hover ───────────────────────────────────────────────────────────
       map.on("mousemove", MUN_FILL_LAYER, (e: MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) => {
+        // While drawing, leave the crosshair cursor and don't highlight.
+        if (useStore.getState().drawMode !== "idle") return;
         map.getCanvas().style.cursor = "pointer";
         const code = e.features?.[0]?.id as string | undefined;
         if (!code || code === hoveredCodeRef.current) return;
@@ -243,6 +314,7 @@ export function MapView({ municipios }: MapViewProps) {
       });
 
       map.on("mouseleave", MUN_FILL_LAYER, () => {
+        if (useStore.getState().drawMode !== "idle") return;
         map.getCanvas().style.cursor = "";
         if (hoveredCodeRef.current) {
           map.setFeatureState(
@@ -253,8 +325,10 @@ export function MapView({ municipios }: MapViewProps) {
         }
       });
 
-      // ─── Click → select & fit ───────────────────────────────────────────
+      // ─── Click → select & fit (ignored while drawing) ───────────────────
       map.on("click", MUN_FILL_LAYER, (e: MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) => {
+        // During drawing a click is a vertex, not a municipality selection.
+        if (useStore.getState().drawMode !== "idle") return;
         const f = e.features?.[0];
         if (!f) return;
         const code = String(f.id);
@@ -268,16 +342,26 @@ export function MapView({ municipios }: MapViewProps) {
       });
     };
 
-    if (map.isStyleLoaded()) addLayers();
-    else map.once("load", addLayers);
+    whenStyleReady(map, addLayers);
   }, [municipios, setSelectedMunCode]);
 
   // ─── React to drawMode changes ────────────────────────────────────────────
   useEffect(() => {
     const draw = drawRef.current;
-    if (!draw) return;
-    if (drawMode === "polygon") draw.changeMode("draw_polygon");
-    else if (drawMode === "idle") draw.changeMode("simple_select");
+    const map = mapRef.current;
+    if (!draw || !map) return;
+    if (drawMode === "polygon") {
+      draw.changeMode("draw_polygon");
+      // Crosshair signals "drawing" instead of the default grab/hand cursor.
+      // Force it directly (and via CSS class) so the municípios hover handler,
+      // which we suppress during draw, doesn't fight it.
+      map.getCanvas().style.cursor = "crosshair";
+      map.getContainer().classList.add("croqui-drawing");
+    } else if (drawMode === "idle") {
+      draw.changeMode("simple_select");
+      map.getCanvas().style.cursor = "";
+      map.getContainer().classList.remove("croqui-drawing");
+    }
   }, [drawMode]);
 
   // ─── Clear drawing when store says so ─────────────────────────────────────
@@ -288,6 +372,24 @@ export function MapView({ municipios }: MapViewProps) {
       draw.deleteAll();
     }
   }, [clearSignal]);
+
+  // ─── Consume an imported polygon → load it into MapboxDraw + fit ──────────
+  useEffect(() => {
+    if (!pendingImport) return;
+    const draw = drawRef.current;
+    const map = mapRef.current;
+    if (!draw || !map) return;
+
+    draw.deleteAll();
+    draw.add(pendingImport);
+    setDrawMode("idle");
+    setDrawnFeature(pendingImport);
+
+    const bb = bbox(pendingImport) as [number, number, number, number];
+    map.fitBounds(bb, { padding: 80, duration: 600, maxZoom: 13 });
+
+    setPendingImport(null);
+  }, [pendingImport, setDrawnFeature, setDrawMode, setPendingImport]);
 
   // ─── React to municipios visibility / opacity ─────────────────────────────
   useEffect(() => {
@@ -304,19 +406,20 @@ export function MapView({ municipios }: MapViewProps) {
     }
   }, [layerVisibility, layerOpacity]);
 
-  // ─── React to IDT raster visibility / opacity (fetch tile URL on demand) ─
-  const idtFetchPromiseRef = useRef<Promise<void> | null>(null);
+  // ─── React to IDT (COG) visibility / opacity ─────────────────────────────
+  // The cog:// protocol renders tiles client-side from the static COG — no
+  // fetch, no loading/error state, no tile-URL cache needed.
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
     const visible = !!layerVisibility[IDT_LAYER_ID];
     const op = (layerOpacity[IDT_LAYER_ID] ?? 100) / 100;
 
-    const ensureSourceAndLayer = (tileUrl: string) => {
+    const ensureSourceAndLayer = () => {
       if (!map.getSource(IDT_SOURCE_ID)) {
         map.addSource(IDT_SOURCE_ID, {
           type: "raster",
-          tiles: [tileUrl],
+          url: idtCogUrl(),
           tileSize: 256,
         });
       }
@@ -333,51 +436,16 @@ export function MapView({ municipios }: MapViewProps) {
         );
       } else {
         map.setPaintProperty(IDT_RASTER_LAYER, "raster-opacity", op);
+        map.setLayoutProperty(IDT_RASTER_LAYER, "visibility", "visible");
       }
     };
 
     if (visible) {
-      const cached = rasterTileUrls[IDT_LAYER_ID];
-      if (cached) {
-        if (map.isStyleLoaded()) ensureSourceAndLayer(cached);
-        else map.once("load", () => ensureSourceAndLayer(cached));
-        if (map.getLayer(IDT_RASTER_LAYER))
-          map.setLayoutProperty(IDT_RASTER_LAYER, "visibility", "visible");
-        return;
-      }
-      // Fetch once
-      if (!idtFetchPromiseRef.current) {
-        setRasterLoading(IDT_LAYER_ID, true);
-        setRasterError(IDT_LAYER_ID, null);
-        idtFetchPromiseRef.current = fetchIdtTileUrl()
-          .then((url) => {
-            setRasterTileUrl(IDT_LAYER_ID, url);
-            if (map.isStyleLoaded()) ensureSourceAndLayer(url);
-            else map.once("load", () => ensureSourceAndLayer(url));
-          })
-          .catch((err: Error) => {
-            console.error("[IDT tile fetch] error:", err);
-            setRasterError(IDT_LAYER_ID, err.message);
-          })
-          .finally(() => {
-            setRasterLoading(IDT_LAYER_ID, false);
-            idtFetchPromiseRef.current = null;
-          });
-      }
-    } else {
-      // Hide layer (keep source for fast re-show)
-      if (map.getLayer(IDT_RASTER_LAYER)) {
-        map.setLayoutProperty(IDT_RASTER_LAYER, "visibility", "none");
-      }
+      whenStyleReady(map, ensureSourceAndLayer);
+    } else if (map.getLayer(IDT_RASTER_LAYER)) {
+      map.setLayoutProperty(IDT_RASTER_LAYER, "visibility", "none");
     }
-  }, [
-    layerVisibility,
-    layerOpacity,
-    rasterTileUrls,
-    setRasterTileUrl,
-    setRasterLoading,
-    setRasterError,
-  ]);
+  }, [layerVisibility, layerOpacity]);
 
   // ─── Highlight selected municipality + fit to it ──────────────────────────
   const lastSelectedRef = useRef<string | null>(null);
@@ -414,6 +482,7 @@ export function MapView({ municipios }: MapViewProps) {
       <div ref={containerRef} style={{ position: "absolute", inset: 0 }} />
       <SearchBar municipios={municipios} />
       <LayersPanel />
+      <BasemapSwitcher />
       <FloatingLegend />
       <DrawToolbar />
     </>

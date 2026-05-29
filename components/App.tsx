@@ -9,7 +9,7 @@ import { MapView } from "./MapView";
 import { StatsPanel } from "./StatsPanel";
 import { useStore } from "@/lib/store";
 import { computePolygonResults } from "@/lib/computeStats";
-import { fetchIdtStats } from "@/lib/fetchIdtStats";
+import { computeIdtZonalStats } from "@/lib/idtZonalStats";
 
 export default function App() {
   const [municipios, setMunicipios] = useState<MunicipiosCollection | null>(null);
@@ -20,7 +20,7 @@ export default function App() {
   const updateResults = useStore((s) => s.updateResults);
   const setResultsLoading = useStore((s) => s.setResultsLoading);
   const lastDrawnKey = useRef<string>("");
-  const idtAbortRef = useRef<AbortController | null>(null);
+  const idtReqId = useRef(0);
 
   // ─── Load municipios GeoJSON once ────────────────────────────────────────
   useEffect(() => {
@@ -45,7 +45,7 @@ export default function App() {
   useEffect(() => {
     if (!drawnFeature) {
       setResults(null);
-      idtAbortRef.current?.abort();
+      idtReqId.current++; // invalidate any in-flight IDT computation
       return;
     }
     if (!municipios) return;
@@ -62,23 +62,16 @@ export default function App() {
     setResults(baseResults);
     setResultsLoading(false);
 
-    // Async IDT stats (GEE call).
-    idtAbortRef.current?.abort();
-    const controller = new AbortController();
-    idtAbortRef.current = controller;
-
-    fetchIdtStats(drawnFeature, controller.signal)
+    // Async IDT zonal stats — read straight from the COG, client-side.
+    const reqId = ++idtReqId.current;
+    computeIdtZonalStats(drawnFeature)
       .then((idt) => {
-        if (controller.signal.aborted) return;
+        if (reqId !== idtReqId.current) return; // a newer draw superseded this
         updateResults({ idt, idtLoading: false, idtError: null });
       })
       .catch((err: Error) => {
-        if (controller.signal.aborted || err.name === "AbortError") return;
-        updateResults({
-          idt: null,
-          idtLoading: false,
-          idtError: err.message,
-        });
+        if (reqId !== idtReqId.current) return;
+        updateResults({ idt: null, idtLoading: false, idtError: err.message });
       });
   }, [drawnFeature, municipios, setResults, updateResults, setResultsLoading]);
 

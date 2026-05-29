@@ -39,6 +39,11 @@ yarn-error.log*
 *credentials*.json
 gen-lang-client-*.json
 
+# raw raster inputs live outside public/ so they aren't copied into the static
+# export. Only the generated COG (public/data/raster/idt_caatinga_cog.tif) ships.
+/raster_src/
+public/data/raster/_*_tmp.tif
+
 # vercel
 .vercel
 

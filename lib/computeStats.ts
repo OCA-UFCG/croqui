@@ -5,7 +5,9 @@ import length from "@turf/length";
 import centroid from "@turf/centroid";
 import bbox from "@turf/bbox";
 import booleanIntersects from "@turf/boolean-intersects";
-import { polygon as turfPolygon } from "@turf/helpers";
+import intersect from "@turf/intersect";
+import { featureCollection } from "@turf/helpers";
+import type { Feature, Polygon, MultiPolygon } from "geojson";
 
 import type {
   DrawnFeature,
@@ -14,6 +16,10 @@ import type {
   MunicipioOverlay,
   PolygonResults,
 } from "@/types";
+
+type PolyFeature = Feature<Polygon | MultiPolygon>;
+
+const M2_PER_HA = 10_000;
 
 // ─── Geometry ─────────────────────────────────────────────────────────────────
 
@@ -30,7 +36,7 @@ export function computeGeometryStats(feature: DrawnFeature): GeometryStats {
   const vertexCount = Math.max(0, ring.length - 1); // closing point repeats first
 
   return {
-    areaKm2: m2 / 1_000_000,
+    areaHa: m2 / M2_PER_HA,
     perimeterKm,
     centroid: c,
     bbox: bb,
@@ -40,10 +46,10 @@ export function computeGeometryStats(feature: DrawnFeature): GeometryStats {
 
 // ─── Overlay with class-5 municipalities ─────────────────────────────────────
 
-/** Picks municipalities that the drawn polygon intersects, with a rough area share.
- *  Note: "pctOfDrawn" is the share of the drawn polygon that *intersects*
- *  the municipality bounding-box-wise — exact intersection-area would require
- *  turf/intersect which is heavy. For a croqui hint, this is good enough.
+/**
+ * For each class-5 municipality the drawn polygon touches, computes the real
+ * intersection area (geodesic, via @turf/intersect + @turf/area) in hectares,
+ * plus its share of the drawn polygon. Sorted by area, largest first.
  */
 export function computeOverlay(
   drawn: DrawnFeature,
@@ -56,43 +62,26 @@ export function computeOverlay(
   for (const m of municipios) {
     if (!booleanIntersects(drawn, m)) continue;
 
-    // Cheap proxy: intersect bbox-clipped polygon vs drawn area.
-    // For a real share, would need turf/intersect.
-    const munBox = bbox(m) as [number, number, number, number];
-    const clip = bboxClipPolygon(drawn, munBox);
-    const inter = clip ? area(clip) : 0;
-    const pct = (inter / drawnArea) * 100;
+    let interM2 = 0;
+    try {
+      const clipped = intersect(
+        featureCollection([drawn as PolyFeature, m as PolyFeature])
+      );
+      if (clipped) interM2 = area(clipped);
+    } catch {
+      interM2 = 0; // touching edges / topology hiccup → treat as no overlap
+    }
+    if (interM2 <= 0) continue;
 
     hits.push({
       CD_MUN: m.properties.CD_MUN,
       NM_MUN: m.properties.NM_MUN,
       NM_UF: m.properties.NM_UF,
-      pctOfDrawn: pct,
+      areaHa: interM2 / M2_PER_HA,
+      pctOfDrawn: (interM2 / drawnArea) * 100,
     });
   }
-  return hits.sort((a, b) => b.pctOfDrawn - a.pctOfDrawn);
-}
-
-/** Clip a polygon's outer ring to a bbox by rejecting points outside.
- *  Returns null if the result has < 3 points. Cheap; not topologically robust.
- */
-function bboxClipPolygon(
-  drawn: DrawnFeature,
-  box: [number, number, number, number]
-): ReturnType<typeof turfPolygon> | null {
-  const [minX, minY, maxX, maxY] = box;
-  const ring = drawn.geometry.coordinates[0];
-  const inside = ring.filter(
-    ([x, y]) => x >= minX && x <= maxX && y >= minY && y <= maxY
-  );
-  if (inside.length < 3) return null;
-  // Close the ring
-  const closed = [...inside, inside[0]];
-  try {
-    return turfPolygon([closed]);
-  } catch {
-    return null;
-  }
+  return hits.sort((a, b) => b.areaHa - a.areaHa);
 }
 
 // ─── Composite ───────────────────────────────────────────────────────────────

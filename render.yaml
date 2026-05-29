@@ -1,30 +1,25 @@
-# Render Blueprint — declarative deploy config.
-# Apply via: New + → Blueprint → connect this repo. Render picks this file up
-# automatically. Free tier ("starter" web service) gives 750h/month with sleep
-# after 15 min of inactivity (cold start ~30–50 s on next request).
+# Render Blueprint — static site (no server).
+# The app is a fully client-side SPA: MapLibre renders the basemap, the IDT COG
+# is read in-browser (geotiff.js + maplibre-cog-protocol), and zonal stats are
+# computed client-side. `next build` with output:'export' emits ./out.
 #
-# Required secret to add manually in the dashboard (Environment tab) after
-# the service is created — Render WILL NOT pick it up from this file:
-#   GEE_SERVICE_ACCOUNT_JSON = <paste the entire service-account JSON>
-#
-# Why manual? Render reads `sync: false` env vars as "set me later" so the
-# JSON content never lives in this committed file.
+# Static sites on Render are free with NO cold start and no instance limits.
+# Apply via: New + → Blueprint → connect this repo. No secrets needed.
 
 services:
   - type: web
     name: observatorio-croqui
-    runtime: node
-    region: oregon          # closest free region to Brazil-East with good GEE latency
-    plan: free
-    branch: main            # change if your default branch differs
+    runtime: static
     buildCommand: npm ci && npm run build
-    startCommand: npm start
-    healthCheckPath: /
+    staticPublishPath: ./out
+    branch: main
     autoDeploy: true
     envVars:
       - key: NODE_VERSION
         value: "22"
-      - key: NODE_ENV
-        value: production
-      - key: GEE_SERVICE_ACCOUNT_JSON
-        sync: false         # set manually in the Render dashboard
+    # Render's static CDN already honours HTTP Range Requests, which is what
+    # geotiff.js / the cog protocol use to read the COG byte-range by byte-range.
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html

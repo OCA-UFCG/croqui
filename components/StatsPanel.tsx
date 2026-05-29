@@ -4,7 +4,7 @@ import { theme } from "@/config/theme";
 import { useStore } from "@/lib/store";
 import { OverlayChart } from "./OverlayChart";
 import { IdtChart } from "./IdtChart";
-import { IDT_BRASIL } from "@/config/layers";
+import { IDT_CAATINGA } from "@/config/layers";
 
 const fmt = new Intl.NumberFormat("pt-BR", {
   maximumFractionDigits: 2,
@@ -15,6 +15,13 @@ const fmtCoord = new Intl.NumberFormat("pt-BR", {
   minimumFractionDigits: 5,
   maximumFractionDigits: 5,
 });
+
+/** Hectares with sensible precision: integers when large, decimals when tiny. */
+function formatHa(ha: number): string {
+  if (ha >= 100) return `${fmt0.format(Math.round(ha))} ha`;
+  if (ha >= 1) return `${ha.toFixed(1)} ha`;
+  return `${ha.toFixed(2)} ha`;
+}
 
 export function StatsPanel() {
   const drawnFeature = useStore((s) => s.drawnFeature);
@@ -78,7 +85,7 @@ export function StatsPanel() {
       ) : (
         <>
           <Section title="Geometria">
-            <Row label="Área" value={`${fmt.format(results.geometry.areaKm2)} km²`} />
+            <Row label="Área" value={formatHa(results.geometry.areaHa)} />
             <Row
               label="Perímetro"
               value={`${fmt.format(results.geometry.perimeterKm)} km`}
@@ -121,16 +128,25 @@ export function StatsPanel() {
                     style={{
                       display: "flex",
                       justifyContent: "space-between",
+                      alignItems: "baseline",
+                      gap: 8,
                       padding: "5px 0",
                       borderBottom: `1px dashed ${theme.colors.border}`,
                     }}
                   >
-                    <span>
+                    <span style={{ minWidth: 0, flex: 1 }}>
                       <span style={{ fontWeight: 500 }}>{m.NM_MUN}</span>
                       <span style={{ color: theme.colors.textMuted }}> — {m.NM_UF}</span>
                     </span>
-                    <span style={{ color: theme.colors.textMuted, fontFamily: theme.font.mono }}>
-                      ~{m.pctOfDrawn.toFixed(0)}%
+                    <span
+                      style={{
+                        color: theme.colors.textMuted,
+                        fontFamily: theme.font.mono,
+                        whiteSpace: "nowrap",
+                        fontSize: 11,
+                      }}
+                    >
+                      {formatHa(m.areaHa)} · {m.pctOfDrawn.toFixed(0)}%
                     </span>
                   </li>
                 ))}
@@ -146,6 +162,50 @@ export function StatsPanel() {
                     +{results.overlay.length - 12} outros…
                   </li>
                 )}
+                {(() => {
+                  // Share of the drawn polygon NOT inside any priority (C5) municipality.
+                  const sumHa = results.overlay.reduce((s, m) => s + m.areaHa, 0);
+                  const outroHa = Math.max(0, results.geometry.areaHa - sumHa);
+                  const outroPct =
+                    results.geometry.areaHa > 0
+                      ? (outroHa / results.geometry.areaHa) * 100
+                      : 0;
+                  if (outroPct < 0.5) return null;
+                  return (
+                    <li
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "baseline",
+                        gap: 8,
+                        padding: "5px 0",
+                        marginTop: 2,
+                        borderTop: `1px solid ${theme.colors.border}`,
+                      }}
+                    >
+                      <span
+                        style={{
+                          minWidth: 0,
+                          flex: 1,
+                          color: theme.colors.textMuted,
+                          fontStyle: "italic",
+                        }}
+                      >
+                        Outro (não prioritário)
+                      </span>
+                      <span
+                        style={{
+                          color: theme.colors.textMuted,
+                          fontFamily: theme.font.mono,
+                          whiteSpace: "nowrap",
+                          fontSize: 11,
+                        }}
+                      >
+                        {formatHa(outroHa)} · {outroPct.toFixed(0)}%
+                      </span>
+                    </li>
+                  );
+                })()}
               </ul>
             )}
           </Section>
@@ -156,7 +216,7 @@ export function StatsPanel() {
             </Section>
           )}
 
-          <Section title={IDT_BRASIL.shortName}>
+          <Section title={IDT_CAATINGA.shortName}>
             {results.idtLoading && (
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                 {[100, 80, 70, 60, 50, 30].map((w, i) => (
@@ -170,7 +230,7 @@ export function StatsPanel() {
                     fontStyle: "italic",
                   }}
                 >
-                  Consultando Earth Engine…
+                  Calculando IDT…
                 </p>
               </div>
             )}
@@ -186,19 +246,7 @@ export function StatsPanel() {
               </p>
             )}
             {!results.idtLoading && results.idt && (
-              <>
-                <IdtChart idt={results.idt} />
-                <p
-                  style={{
-                    margin: "6px 0 0",
-                    fontSize: 10,
-                    color: theme.colors.textFaint,
-                    fontFamily: theme.font.mono,
-                  }}
-                >
-                  {results.idt.totalPixels.toLocaleString("pt-BR")} pixels @ {IDT_BRASIL.asset.scale} m
-                </p>
-              </>
+              <IdtChart idt={results.idt} />
             )}
           </Section>
         </>

@@ -4,7 +4,7 @@ import { useState } from "react";
 import { FaChevronDown, FaChevronUp } from "react-icons/fa";
 import { theme } from "@/config/theme";
 import { useStore } from "@/lib/store";
-import { IDT_BRASIL, VECTOR_LAYERS } from "@/config/layers";
+import { IDT_CAATINGA, VECTOR_LAYERS } from "@/config/layers";
 
 const MUN = VECTOR_LAYERS[0];
 
@@ -14,7 +14,7 @@ export function FloatingLegend() {
   const drawnFeature = useStore((s) => s.drawnFeature);
 
   const munVisible = visibility[MUN.id] !== false;
-  const idtVisible = !!visibility[IDT_BRASIL.id];
+  const idtVisible = !!visibility[IDT_CAATINGA.id];
   const hasDrawn = !!drawnFeature;
 
   // Hide legend completely if there's literally nothing to show
@@ -90,10 +90,10 @@ export function FloatingLegend() {
                   marginBottom: 4,
                 }}
               >
-                IDT Brasil 2021
+                {IDT_CAATINGA.shortName}
               </div>
               <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                {IDT_BRASIL.classes.map((c) => (
+                {IDT_CAATINGA.classes.map((c) => (
                   <div
                     key={c.value}
                     style={{

@@ -139,8 +139,9 @@ function drawFooter(
   ctx.font = '500 12px "DM Sans", system-ui, sans-serif';
   ctx.textBaseline = "middle";
 
+  const haFmt = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 });
   const summary =
-    `Área: ${results.geometry.areaKm2.toFixed(2)} km²` +
+    `Área: ${haFmt.format(Math.round(results.geometry.areaHa))} ha` +
     ` · Perímetro: ${results.geometry.perimeterKm.toFixed(2)} km` +
     ` · Vértices: ${results.geometry.vertexCount}` +
     ` · Municípios cruzados: ${results.overlay.length}`;
@@ -148,7 +149,7 @@ function drawFooter(
   ctx.fillText(summary, PAD, y);
 
   ctx.textAlign = "right";
-  ctx.fillText("OpenStreetMap · Carto · Earth Engine", OUT_W - PAD, y);
+  ctx.fillText("OpenStreetMap · Carto · IDT Caatinga 2021", OUT_W - PAD, y);
 }
 
 function drawSeparator(

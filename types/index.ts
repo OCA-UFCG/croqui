@@ -1,4 +1,4 @@
-import type { Feature, FeatureCollection, Geometry, Polygon, MultiPolygon } from "geojson";
+import type { Feature, FeatureCollection, Polygon, MultiPolygon } from "geojson";
 
 export type DrawMode = "idle" | "polygon" | "rectangle";
 
@@ -19,7 +19,7 @@ export type MunicipioFeature = Feature<Polygon | MultiPolygon, MunicipioProps>;
 export type MunicipiosCollection = FeatureCollection<Polygon | MultiPolygon, MunicipioProps>;
 
 export interface GeometryStats {
-  areaKm2: number;
+  areaHa: number;
   perimeterKm: number;
   centroid: [number, number]; // [lon, lat]
   bbox: [number, number, number, number];
@@ -30,22 +30,25 @@ export interface MunicipioOverlay {
   CD_MUN: string;
   NM_MUN: string;
   NM_UF: string;
+  /** Area (hectares) of the drawn polygon that falls inside this municipality. */
+  areaHa: number;
   /** % of drawn polygon area that falls inside this municipality (0–100). */
   pctOfDrawn: number;
 }
 
-/** Per-class pixel counts from the IDT zonal analysis. */
+/** Per-class breakdown from the IDT zonal analysis. */
 export interface IdtClassCount {
   value: number;
   label: string;
   color: string;
-  count: number;
+  /** Ground area of this class inside the polygon, in hectares. */
+  areaHa: number;
   pct: number;
 }
 
 export interface IdtStats {
   classes: IdtClassCount[];
-  totalPixels: number;
+  totalAreaHa: number;
 }
 
 export interface PolygonResults {

@@ -8,6 +8,10 @@ let _map: MaplibreMap | null = null;
 
 export function setMapInstance(m: MaplibreMap | null): void {
   _map = m;
+  // Dev-only: expose for debugging / e2e checks in the browser console.
+  if (process.env.NODE_ENV !== "production") {
+    (window as unknown as { __map?: MaplibreMap | null }).__map = m;
+  }
 }
 
 export function getMapInstance(): MaplibreMap | null {

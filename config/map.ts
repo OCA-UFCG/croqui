@@ -13,9 +13,22 @@ export const MAP_INIT = {
   pitch: 0,
 };
 
-// Carto Positron — clean grayscale basemap, free under CC-BY.
-export const BASEMAP_STYLE =
-  "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json";
+// Blank style — the basemap is added as a raster layer at the bottom (see
+// config/basemaps.ts), so all providers (incl. satellite) are handled uniformly
+// and switching is a simple source/layer swap.
+import type { StyleSpecification } from "maplibre-gl";
+
+export const BLANK_STYLE: StyleSpecification = {
+  version: 8,
+  sources: {},
+  layers: [
+    {
+      id: "background",
+      type: "background",
+      paint: { "background-color": "#eceae3" },
+    },
+  ],
+};
 
 export const MUNICIPIOS_C5_URL = "/data/municipios_c5.geojson";
 

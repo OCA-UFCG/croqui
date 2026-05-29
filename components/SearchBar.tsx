@@ -61,9 +61,6 @@ export function SearchBar({ municipios }: SearchBarProps) {
     return found;
   }, [index, query]);
 
-  // Reset active index on query change
-  useEffect(() => setActiveIdx(0), [query]);
-
   // Close on outside click
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
@@ -127,6 +124,7 @@ export function SearchBar({ municipios }: SearchBarProps) {
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
+            setActiveIdx(0); // reset highlighted result as the query changes
             setOpen(true);
           }}
           onFocus={() => setOpen(true)}

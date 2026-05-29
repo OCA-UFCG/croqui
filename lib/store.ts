@@ -10,6 +10,7 @@ import type {
   LayerOpacity,
 } from "@/types";
 import { RASTER_LAYERS, VECTOR_LAYERS } from "@/config/layers";
+import { DEFAULT_BASEMAP_ID } from "@/config/basemaps";
 
 interface StoreState {
   // ─── Drawing ──────────────────────────────────────────────────────────────
@@ -30,6 +31,10 @@ interface StoreState {
   selectedMunCode: string | null;
   setSelectedMunCode: (code: string | null) => void;
 
+  // ─── Imported polygon (consumed by MapView → MapboxDraw) ──────────────────
+  pendingImport: DrawnFeature | null;
+  setPendingImport: (f: DrawnFeature | null) => void;
+
   // ─── Layers (visibility, opacity, tile URLs) ──────────────────────────────
   layerVisibility: LayerVisibility;
   layerOpacity: LayerOpacity;
@@ -41,6 +46,10 @@ interface StoreState {
   setRasterTileUrl: (id: string, url: string | null) => void;
   setRasterLoading: (id: string, loading: boolean) => void;
   setRasterError: (id: string, error: string | null) => void;
+
+  // ─── Basemap ────────────────────────────────────────────────────────────────
+  basemapId: string;
+  setBasemap: (id: string) => void;
 
   // ─── UI ───────────────────────────────────────────────────────────────────
   layersPanelOpen: boolean;
@@ -83,6 +92,9 @@ export const useStore = create<StoreState>((set) => ({
   selectedMunCode: null,
   setSelectedMunCode: (selectedMunCode) => set({ selectedMunCode }),
 
+  pendingImport: null,
+  setPendingImport: (pendingImport) => set({ pendingImport }),
+
   layerVisibility: initialVisibility,
   layerOpacity: initialOpacity,
   rasterTileUrls: {},
@@ -108,6 +120,9 @@ export const useStore = create<StoreState>((set) => ({
     set((state) => ({ rasterLoading: { ...state.rasterLoading, [id]: loading } })),
   setRasterError: (id, error) =>
     set((state) => ({ rasterError: { ...state.rasterError, [id]: error } })),
+
+  basemapId: DEFAULT_BASEMAP_ID,
+  setBasemap: (basemapId) => set({ basemapId }),
 
   layersPanelOpen: false,
   toggleLayersPanel: () => set((state) => ({ layersPanelOpen: !state.layersPanelOpen })),

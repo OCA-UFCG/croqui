@@ -18,6 +18,10 @@ html, body { overflow: hidden; }
 .maplibregl-canvas { outline: none; }
 .maplibregl-ctrl-attrib { font-size: 10px; opacity: 0.7; }
 
+/* Crosshair while drawing a polygon — overrides MapboxDraw's default cursor. */
+.croqui-drawing .maplibregl-canvas,
+.croqui-drawing .maplibregl-canvas-container.maplibregl-interactive { cursor: crosshair; }
+
 /* ─── Animations ──────────────────────────────────────────────────────────── */
 @keyframes shimmer {
   0%   { background-position: -200px 0; }

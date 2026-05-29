@@ -1,14 +1,17 @@
 "use client";
 
-import { FaDrawPolygon, FaTrash } from "react-icons/fa";
+import { useState } from "react";
+import { FaDrawPolygon, FaTrash, FaFileImport } from "react-icons/fa";
 import { theme } from "@/config/theme";
 import { useStore } from "@/lib/store";
+import { ImportVerticesModal } from "./ImportVerticesModal";
 
 export function DrawToolbar() {
   const drawMode = useStore((s) => s.drawMode);
   const setDrawMode = useStore((s) => s.setDrawMode);
   const drawnFeature = useStore((s) => s.drawnFeature);
   const clearDrawing = useStore((s) => s.clearDrawing);
+  const [importOpen, setImportOpen] = useState(false);
 
   const isDrawing = drawMode === "polygon";
 
@@ -76,6 +79,33 @@ export function DrawToolbar() {
         <FaTrash size={11} />
         Limpar
       </button>
+
+      <div style={{ width: 1, alignSelf: "stretch", background: theme.colors.border, margin: "2px 2px" }} />
+
+      <button
+        type="button"
+        onClick={() => setImportOpen(true)}
+        className="ui-press"
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 7,
+          padding: "8px 12px",
+          border: "none",
+          borderRadius: theme.radius.md,
+          background: "transparent",
+          color: theme.colors.text,
+          fontSize: 13,
+          fontWeight: 500,
+          fontFamily: theme.font.ui,
+        }}
+        title="Importar vértices (texto ou GeoJSON)"
+      >
+        <FaFileImport size={12} />
+        Importar
+      </button>
+
+      <ImportVerticesModal open={importOpen} onClose={() => setImportOpen(false)} />
     </div>
   );
 }

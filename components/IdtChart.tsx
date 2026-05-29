@@ -1,15 +1,5 @@
 "use client";
 
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-  ResponsiveContainer,
-  Cell,
-  LabelList,
-} from "recharts";
 import { theme } from "@/config/theme";
 import type { IdtStats } from "@/types";
 
@@ -17,68 +7,82 @@ interface IdtChartProps {
   idt: IdtStats;
 }
 
+const fmtHaFull = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 });
+const fmtHaCompact = new Intl.NumberFormat("pt-BR", {
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
+
+/** Short hectare label: "211 mil ha", "1,2 mi ha", "84 ha". */
+function haCompact(ha: number): string {
+  if (ha >= 1000) return `${fmtHaCompact.format(ha)} ha`;
+  return `${fmtHaFull.format(Math.round(ha))} ha`;
+}
+
+/**
+ * Lightweight HTML horizontal-bar list (no chart lib). Each row pairs a class
+ * label with a proportional bar and a "% · ha" value that never wraps — which
+ * the Recharts label approach couldn't guarantee for long bars.
+ */
 export function IdtChart({ idt }: IdtChartProps) {
-  // Sort classes by value (6=Conservado first, 1=Nível 5 last) — keeps the
-  // gradient visually consistent with the legend.
+  // Sort by class value: 6 = Conservado first … 1 = Nível 5 last.
   const data = [...idt.classes].sort((a, b) => b.value - a.value);
 
   return (
-    <div style={{ width: "100%", height: data.length * 26 + 12 }}>
-      <ResponsiveContainer width="100%" height="100%">
-        <BarChart
-          data={data}
-          layout="vertical"
-          margin={{ top: 2, right: 36, bottom: 2, left: 4 }}
+    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+      {data.map((c) => (
+        <div
+          key={c.value}
+          style={{ display: "flex", alignItems: "center", gap: 8 }}
+          title={`${c.label}: ${c.pct.toFixed(1)}% · ${fmtHaFull.format(Math.round(c.areaHa))} ha`}
         >
-          <XAxis type="number" hide domain={[0, 100]} />
-          <YAxis
-            type="category"
-            dataKey="label"
-            tick={{
+          <span
+            style={{
+              width: 74,
+              flexShrink: 0,
               fontSize: 11,
-              fill: theme.colors.text,
-              fontFamily: theme.font.ui,
+              color: theme.colors.text,
+              textAlign: "right",
             }}
-            axisLine={false}
-            tickLine={false}
-            width={86}
-          />
-          <Tooltip
-            cursor={{ fill: theme.colors.panelMuted }}
-            contentStyle={{
-              fontSize: 11,
-              fontFamily: theme.font.ui,
-              padding: "4px 8px",
-              border: `1px solid ${theme.colors.border}`,
-              borderRadius: 6,
+          >
+            {c.label}
+          </span>
+          <div
+            style={{
+              flex: 1,
+              height: 12,
+              background: theme.colors.panelMuted,
+              borderRadius: 2,
+              overflow: "hidden",
             }}
-            formatter={(v, _name, item) => {
-              const d = item?.payload as
-                | { count?: number; pct?: number }
-                | undefined;
-              const pct = typeof v === "number" ? v.toFixed(1) : String(v);
-              return [`${pct}% (${d?.count ?? 0} px)`, "Proporção"];
-            }}
-          />
-          <Bar dataKey="pct" radius={[2, 2, 2, 2]}>
-            {data.map((d) => (
-              <Cell key={d.value} fill={d.color} />
-            ))}
-            <LabelList
-              dataKey="pct"
-              position="right"
-              formatter={(v) =>
-                typeof v === "number" ? `${v.toFixed(1)}%` : String(v)
-              }
+          >
+            <div
               style={{
-                fontSize: 10,
-                fill: theme.colors.textMuted,
-                fontFamily: theme.font.mono,
+                width: `${Math.max(c.pct, c.pct > 0 ? 1.5 : 0)}%`,
+                height: "100%",
+                background: c.color,
+                borderRadius: 2,
+                transition: "width 200ms ease-out",
               }}
             />
-          </Bar>
-        </BarChart>
-      </ResponsiveContainer>
+          </div>
+          <span
+            style={{
+              flexShrink: 0,
+              minWidth: 96,
+              textAlign: "right",
+              fontSize: 10,
+              color: theme.colors.textMuted,
+              fontFamily: theme.font.mono,
+              whiteSpace: "nowrap",
+            }}
+          >
+            {c.areaHa < 1
+              ? `${c.pct.toFixed(1)}%`
+              : `${c.pct.toFixed(1)}% · ${haCompact(c.areaHa)}`}
+          </span>
+        </div>
+      ))}
     </div>
   );
 }
