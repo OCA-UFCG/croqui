@@ -8,19 +8,23 @@ import { Header } from "./Header";
 import { MapView } from "./MapView";
 import { StatsPanel } from "./StatsPanel";
 import { useStore } from "@/lib/store";
-import { computePolygonResults } from "@/lib/computeStats";
-import { computeIdtZonalStats } from "@/lib/idtZonalStats";
+import { computePolygonResults, type OverlayLayerInput } from "@/lib/computeStats";
+import { queryCarOverlay } from "@/lib/carWfs";
+import { STATIC_OVERLAY_LAYERS, WFS_OVERLAY_LAYERS } from "@/config/layers";
 
 export default function App() {
   const [municipios, setMunicipios] = useState<MunicipiosCollection | null>(null);
   const [fetchError, setFetchError] = useState<string | null>(null);
 
-  const drawnFeature = useStore((s) => s.drawnFeature);
+  const drawnFeatures = useStore((s) => s.drawnFeatures);
+  const overlayData = useStore((s) => s.overlayData);
+  const setOverlayData = useStore((s) => s.setOverlayData);
   const setResults = useStore((s) => s.setResults);
   const updateResults = useStore((s) => s.updateResults);
   const setResultsLoading = useStore((s) => s.setResultsLoading);
   const lastDrawnKey = useRef<string>("");
-  const idtReqId = useRef(0);
+  const carReqId = useRef(0);
+  const carAbort = useRef<AbortController | null>(null);
 
   // ─── Load municipios GeoJSON once ────────────────────────────────────────
   useEffect(() => {
@@ -41,39 +45,114 @@ export default function App() {
     };
   }, []);
 
-  // ─── Recompute stats when polygon changes ────────────────────────────────
+  // ─── Load the static thematic overlay GeoJSONs once (shared map + stats) ──
   useEffect(() => {
-    if (!drawnFeature) {
+    let cancelled = false;
+    for (const l of STATIC_OVERLAY_LAYERS) {
+      fetch(l.url)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((fc) => {
+          if (!cancelled && fc) setOverlayData(l.id, fc);
+        })
+        .catch(() => {
+          /* missing/optional overlay — layer just stays empty */
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [setOverlayData]);
+
+  // ─── Recompute stats when the drawing (or loaded overlays) change ─────────
+  // Synchronous part: geometry + C5 municipality overlay + static layers.
+  // Async part: CAR (imóveis rurais) is fetched live from the GeoServer.
+  useEffect(() => {
+    if (drawnFeatures.length === 0) {
       setResults(null);
-      idtReqId.current++; // invalidate any in-flight IDT computation
+      lastDrawnKey.current = "";
+      carReqId.current++;
+      carAbort.current?.abort();
       return;
     }
     if (!municipios) return;
 
-    const key = JSON.stringify(drawnFeature.geometry.coordinates);
+    const overlayKeys = Object.keys(overlayData).sort().join(",");
+    const key =
+      JSON.stringify(drawnFeatures.map((f) => f.geometry.coordinates)) + "|" + overlayKeys;
     if (key === lastDrawnKey.current) return;
     lastDrawnKey.current = key;
 
     setResultsLoading(true);
+    const staticInputs: OverlayLayerInput[] = STATIC_OVERLAY_LAYERS.filter(
+      (l) => overlayData[l.id]
+    ).map((l) => ({
+      layerId: l.id,
+      layerName: l.shortName || l.name,
+      color: l.color,
+      nameProp: l.nameProp,
+      features: overlayData[l.id].features,
+    }));
+    const base = computePolygonResults(drawnFeatures, municipios.features, staticInputs);
 
-    // Synchronous part (geometry + overlay) is cheap.
-    const baseResults = computePolygonResults(drawnFeature, municipios.features);
-    baseResults.idtLoading = true;
-    setResults(baseResults);
+    // CAR (WFS) — only when the drawing is inside the study area (we need a UF).
+    const car = WFS_OVERLAY_LAYERS[0];
+    if (car && base.municipios.length > 0) {
+      base.layers.push({
+        layerId: car.id,
+        layerName: car.shortName || car.name,
+        color: car.color,
+        kind: "polygon",
+        featureCount: 0,
+        areaHa: 0,
+        pctOfDrawn: 0,
+        items: [],
+        loading: true,
+      });
+    }
+    setResults(base);
     setResultsLoading(false);
 
-    // Async IDT zonal stats — read straight from the COG, client-side.
-    const reqId = ++idtReqId.current;
-    computeIdtZonalStats(drawnFeature)
-      .then((idt) => {
-        if (reqId !== idtReqId.current) return; // a newer draw superseded this
-        updateResults({ idt, idtLoading: false, idtError: null });
-      })
-      .catch((err: Error) => {
-        if (reqId !== idtReqId.current) return;
-        updateResults({ idt: null, idtLoading: false, idtError: err.message });
-      });
-  }, [drawnFeature, municipios, setResults, updateResults, setResultsLoading]);
+    if (car && base.municipios.length > 0) {
+      carAbort.current?.abort();
+      const ctrl = new AbortController();
+      carAbort.current = ctrl;
+      const reqId = ++carReqId.current;
+      queryCarOverlay(
+        drawnFeatures,
+        base.municipios,
+        {
+          layerId: car.id,
+          layerName: car.shortName || car.name,
+          color: car.color,
+          nameProp: car.nameProp,
+          wfsUrl: car.wfsUrl!,
+          wfsTypePrefix: car.wfsTypePrefix!,
+          maxFeatures: car.maxFeatures,
+        },
+        ctrl.signal
+      )
+        .then((layer) => {
+          if (reqId !== carReqId.current) return;
+          const cur = useStore.getState().results;
+          if (!cur) return;
+          updateResults({
+            layers: cur.layers.map((l) => (l.layerId === car.id ? layer : l)),
+          });
+        })
+        .catch((err: Error) => {
+          if (reqId !== carReqId.current || err.name === "AbortError") return;
+          const cur = useStore.getState().results;
+          if (!cur) return;
+          updateResults({
+            layers: cur.layers.map((l) =>
+              l.layerId === car.id
+                ? { ...l, loading: false, error: "GeoServer indisponível" }
+                : l
+            ),
+          });
+        });
+    }
+  }, [drawnFeatures, municipios, overlayData, setResults, updateResults, setResultsLoading]);
 
   return (
     <div

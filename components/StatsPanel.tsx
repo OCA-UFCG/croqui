@@ -1,10 +1,11 @@
 "use client";
 
+import { FaExclamationTriangle } from "react-icons/fa";
 import { theme } from "@/config/theme";
 import { useStore } from "@/lib/store";
 import { OverlayChart } from "./OverlayChart";
-import { IdtChart } from "./IdtChart";
-import { IDT_CAATINGA } from "@/config/layers";
+import { formatHa, formatPct, coord6, MAX_DRAW_AREA_HA } from "@/lib/format";
+import type { DrawnFeature, LayerOverlay } from "@/types";
 
 const fmt = new Intl.NumberFormat("pt-BR", {
   maximumFractionDigits: 2,
@@ -16,19 +17,13 @@ const fmtCoord = new Intl.NumberFormat("pt-BR", {
   maximumFractionDigits: 5,
 });
 
-/** Hectares with sensible precision: integers when large, decimals when tiny. */
-function formatHa(ha: number): string {
-  if (ha >= 100) return `${fmt0.format(Math.round(ha))} ha`;
-  if (ha >= 1) return `${ha.toFixed(1)} ha`;
-  return `${ha.toFixed(2)} ha`;
-}
-
 export function StatsPanel() {
-  const drawnFeature = useStore((s) => s.drawnFeature);
+  const drawnFeatures = useStore((s) => s.drawnFeatures);
   const results = useStore((s) => s.results);
   const loading = useStore((s) => s.resultsLoading);
+  const hasDrawn = drawnFeatures.length > 0;
 
-  if (!drawnFeature) {
+  if (!hasDrawn) {
     return (
       <aside
         style={{
@@ -45,8 +40,9 @@ export function StatsPanel() {
       >
         <div style={{ marginTop: 32, textAlign: "center" }}>
           <p style={{ margin: 0, lineHeight: 1.5 }}>
-            Desenhe um polígono no mapa para ver área, perímetro, centroide e
-            municípios cruzados (classe 5).
+            Desenhe um ou mais polígonos no mapa para ver área, perímetro,
+            centroide, os municípios de alta prioridade (classe 5) cruzados e o
+            cruzamento com as camadas temáticas.
           </p>
         </div>
       </aside>
@@ -84,8 +80,28 @@ export function StatsPanel() {
         <SkeletonStats />
       ) : (
         <>
+          {results.invalidCount > 0 && (
+            <ValidationWarning
+              invalid={results.invalidCount}
+              total={results.geometry.polygonCount}
+            />
+          )}
+
+          {results.geometry.areaHa > MAX_DRAW_AREA_HA && (
+            <WarnBox>
+              A área total desenhada ({formatHa(results.geometry.areaHa)}) ultrapassa o
+              limite de {MAX_DRAW_AREA_HA} ha.
+            </WarnBox>
+          )}
+
           <Section title="Geometria">
             <Row label="Área" value={formatHa(results.geometry.areaHa)} />
+            {results.geometry.polygonCount > 1 && (
+              <Row
+                label="Polígonos"
+                value={fmt0.format(results.geometry.polygonCount)}
+              />
+            )}
             <Row
               label="Perímetro"
               value={`${fmt.format(results.geometry.perimeterKm)} km`}
@@ -101,8 +117,8 @@ export function StatsPanel() {
             />
           </Section>
 
-          <Section title={`Municípios cruzados (${results.overlay.length})`}>
-            {results.overlay.length === 0 ? (
+          <Section title={`Municípios cruzados (${results.municipios.length})`}>
+            {results.municipios.length === 0 ? (
               <p
                 style={{
                   fontSize: 12,
@@ -111,18 +127,13 @@ export function StatsPanel() {
                   fontStyle: "italic",
                 }}
               >
-                Polígono não intersecta nenhum município classe 5.
+                Nenhum polígono intersecta município de alta prioridade (C5).
               </p>
             ) : (
               <ul
-                style={{
-                  listStyle: "none",
-                  margin: 0,
-                  padding: 0,
-                  fontSize: 12,
-                }}
+                style={{ listStyle: "none", margin: 0, padding: 0, fontSize: 12 }}
               >
-                {results.overlay.slice(0, 12).map((m) => (
+                {results.municipios.slice(0, 12).map((m) => (
                   <li
                     key={m.CD_MUN}
                     style={{
@@ -146,11 +157,11 @@ export function StatsPanel() {
                         fontSize: 11,
                       }}
                     >
-                      {formatHa(m.areaHa)} · {m.pctOfDrawn.toFixed(0)}%
+                      {formatHa(m.areaHa)} · {formatPct(m.pctOfDrawn)}
                     </span>
                   </li>
                 ))}
-                {results.overlay.length > 12 && (
+                {results.municipios.length > 12 && (
                   <li
                     style={{
                       padding: "5px 0",
@@ -159,96 +170,60 @@ export function StatsPanel() {
                       fontStyle: "italic",
                     }}
                   >
-                    +{results.overlay.length - 12} outros…
+                    +{results.municipios.length - 12} outros…
                   </li>
                 )}
-                {(() => {
-                  // Share of the drawn polygon NOT inside any priority (C5) municipality.
-                  const sumHa = results.overlay.reduce((s, m) => s + m.areaHa, 0);
-                  const outroHa = Math.max(0, results.geometry.areaHa - sumHa);
-                  const outroPct =
-                    results.geometry.areaHa > 0
-                      ? (outroHa / results.geometry.areaHa) * 100
-                      : 0;
-                  if (outroPct < 0.5) return null;
-                  return (
-                    <li
+                {results.outsideAreaHa >= 0.1 && (
+                  <li
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "baseline",
+                      gap: 8,
+                      padding: "5px 0",
+                      marginTop: 2,
+                      borderTop: `1px solid ${theme.colors.border}`,
+                    }}
+                  >
+                    <span
                       style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "baseline",
-                        gap: 8,
-                        padding: "5px 0",
-                        marginTop: 2,
-                        borderTop: `1px solid ${theme.colors.border}`,
+                        minWidth: 0,
+                        flex: 1,
+                        color: theme.colors.textMuted,
+                        fontStyle: "italic",
                       }}
                     >
-                      <span
-                        style={{
-                          minWidth: 0,
-                          flex: 1,
-                          color: theme.colors.textMuted,
-                          fontStyle: "italic",
-                        }}
-                      >
-                        Outro (não prioritário)
-                      </span>
-                      <span
-                        style={{
-                          color: theme.colors.textMuted,
-                          fontFamily: theme.font.mono,
-                          whiteSpace: "nowrap",
-                          fontSize: 11,
-                        }}
-                      >
-                        {formatHa(outroHa)} · {outroPct.toFixed(0)}%
-                      </span>
-                    </li>
-                  );
-                })()}
+                      Fora dos municípios C5
+                    </span>
+                    <span
+                      style={{
+                        color: theme.colors.textMuted,
+                        fontFamily: theme.font.mono,
+                        whiteSpace: "nowrap",
+                        fontSize: 11,
+                      }}
+                    >
+                      {formatHa(results.outsideAreaHa)} · {formatPct(results.outsidePct)}
+                    </span>
+                  </li>
+                )}
               </ul>
             )}
           </Section>
 
-          {results.overlay.length > 0 && (
+          {results.municipios.length > 0 && (
             <Section title="Distribuição por UF">
-              <OverlayChart overlay={results.overlay} />
+              <OverlayChart overlay={results.municipios} />
             </Section>
           )}
 
-          <Section title={IDT_CAATINGA.shortName}>
-            {results.idtLoading && (
-              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                {[100, 80, 70, 60, 50, 30].map((w, i) => (
-                  <div key={i} className="skeleton" style={{ height: 14, width: `${w}%` }} />
-                ))}
-                <p
-                  style={{
-                    marginTop: 6,
-                    fontSize: 11,
-                    color: theme.colors.textMuted,
-                    fontStyle: "italic",
-                  }}
-                >
-                  Calculando IDT…
-                </p>
-              </div>
-            )}
-            {!results.idtLoading && results.idtError && (
-              <p
-                style={{
-                  margin: 0,
-                  fontSize: 12,
-                  color: theme.colors.danger,
-                }}
-              >
-                Erro ao calcular IDT: {results.idtError}
-              </p>
-            )}
-            {!results.idtLoading && results.idt && (
-              <IdtChart idt={results.idt} />
-            )}
-          </Section>
+          {/* Thematic layer crossings (terras indígenas, quilombolas,
+              assentamentos, imóveis rurais). Empty until their data is wired. */}
+          {results.layers.map((layer) => (
+            <LayerOverlaySection key={layer.layerId} layer={layer} />
+          ))}
+
+          <VertexSection features={drawnFeatures} />
         </>
       )}
     </aside>
@@ -257,7 +232,232 @@ export function StatsPanel() {
 
 // ─── Sub-components ──────────────────────────────────────────────────────────
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function WarnBox({ children }: { children: React.ReactNode }) {
+  return (
+    <div
+      style={{
+        display: "flex",
+        gap: 8,
+        alignItems: "flex-start",
+        background: "#fdf1ee",
+        border: `1px solid ${theme.colors.danger}`,
+        borderRadius: theme.radius.md,
+        padding: "10px 12px",
+        marginBottom: 16,
+      }}
+    >
+      <FaExclamationTriangle
+        size={13}
+        color={theme.colors.danger}
+        style={{ marginTop: 2, flexShrink: 0 }}
+      />
+      <p style={{ margin: 0, fontSize: 12, color: theme.colors.danger, lineHeight: 1.45 }}>
+        {children}
+      </p>
+    </div>
+  );
+}
+
+function ValidationWarning({ invalid, total }: { invalid: number; total: number }) {
+  const allOutside = invalid >= total;
+  return (
+    <WarnBox>
+      {allOutside
+        ? "Nenhum polígono desenhado está dentro de um município de alta prioridade (C5). Cada polígono precisa ter ao menos uma parte dentro da área de estudo."
+        : `${invalid} de ${total} polígonos estão fora dos municípios C5. Cada polígono precisa ter ao menos uma parte dentro da área de estudo.`}
+    </WarnBox>
+  );
+}
+
+function LayerOverlaySection({ layer }: { layer: LayerOverlay }) {
+  const isPolygon = layer.kind === "polygon";
+  return (
+    <Section
+      title={
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+          <span
+            style={{
+              width: 9,
+              height: 9,
+              borderRadius: 2,
+              background: layer.color,
+              display: "inline-block",
+              flexShrink: 0,
+            }}
+          />
+          {layer.layerName}
+          {layer.loading ? "" : ` (${layer.featureCount})`}
+        </span>
+      }
+    >
+      {layer.loading ? (
+        <p style={{ fontSize: 12, color: theme.colors.textMuted, margin: 0, fontStyle: "italic" }}>
+          Consultando o GeoServer do CAR…
+        </p>
+      ) : layer.error ? (
+        <p style={{ fontSize: 12, color: theme.colors.danger, margin: 0 }}>{layer.error}</p>
+      ) : layer.featureCount === 0 ? (
+        <p
+          style={{
+            fontSize: 12,
+            color: theme.colors.textMuted,
+            margin: 0,
+            fontStyle: "italic",
+          }}
+        >
+          Nenhum cruzamento com o polígono.
+        </p>
+      ) : (
+        <>
+          {isPolygon && (
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "baseline",
+                fontSize: 12,
+                marginBottom: 6,
+              }}
+            >
+              <span style={{ color: theme.colors.textMuted }}>Área cruzada</span>
+              <span style={{ fontWeight: 500, fontFamily: theme.font.mono, fontSize: 11.5 }}>
+                {formatHa(layer.areaHa)} · {formatPct(layer.pctOfDrawn)}
+              </span>
+            </div>
+          )}
+          {layer.items.length > 0 && (
+          <ul style={{ listStyle: "none", margin: 0, padding: 0, fontSize: 12 }}>
+            {layer.items.map((it, i) => (
+              <li
+                key={`${it.name}-${i}`}
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "baseline",
+                  gap: 8,
+                  padding: "5px 0",
+                  borderBottom: `1px dashed ${theme.colors.border}`,
+                }}
+              >
+                <span style={{ minWidth: 0, flex: 1, fontWeight: 500 }}>{it.name}</span>
+                {isPolygon && (
+                  <span
+                    style={{
+                      color: theme.colors.textMuted,
+                      fontFamily: theme.font.mono,
+                      whiteSpace: "nowrap",
+                      fontSize: 11,
+                    }}
+                  >
+                    {formatHa(it.areaHa)} · {formatPct(it.pctOfDrawn)}
+                  </span>
+                )}
+              </li>
+            ))}
+            {layer.featureCount > layer.items.length && (
+              <li
+                style={{
+                  padding: "5px 0",
+                  color: theme.colors.textMuted,
+                  fontSize: 11,
+                  fontStyle: "italic",
+                }}
+              >
+                +{layer.featureCount - layer.items.length} outros…
+              </li>
+            )}
+          </ul>
+          )}
+          {layer.note && (
+            <p
+              style={{
+                margin: "8px 0 0",
+                fontSize: 10.5,
+                color: theme.colors.textFaint,
+                fontStyle: "italic",
+              }}
+            >
+              {layer.note}
+            </p>
+          )}
+        </>
+      )}
+    </Section>
+  );
+}
+
+const vth: React.CSSProperties = {
+  textAlign: "left",
+  color: theme.colors.textMuted,
+  fontWeight: 600,
+  padding: "3px 6px",
+  borderBottom: `1px solid ${theme.colors.border}`,
+};
+const vtd: React.CSSProperties = {
+  padding: "2px 6px",
+  borderBottom: `1px dashed ${theme.colors.border}`,
+  color: theme.colors.text,
+};
+
+function VertexSection({ features }: { features: DrawnFeature[] }) {
+  if (features.length === 0) return null;
+  return (
+    <Section title="Vértices">
+      {features.map((f, i) => {
+        const ring = f.geometry.coordinates[0] ?? [];
+        const closed =
+          ring.length > 1 &&
+          ring[0][0] === ring[ring.length - 1][0] &&
+          ring[0][1] === ring[ring.length - 1][1];
+        const pts = closed ? ring.slice(0, -1) : ring;
+        return (
+          <details key={i} open style={{ marginBottom: 8 }}>
+            <summary
+              style={{
+                cursor: "pointer",
+                fontSize: 12,
+                fontWeight: 500,
+                color: theme.colors.text,
+                padding: "2px 0",
+              }}
+            >
+              {features.length > 1 ? `Polígono ${i + 1} · ` : ""}
+              {pts.length} vértices
+            </summary>
+            <table
+              style={{
+                width: "100%",
+                borderCollapse: "collapse",
+                fontSize: 11,
+                fontFamily: theme.font.mono,
+                marginTop: 4,
+              }}
+            >
+              <thead>
+                <tr>
+                  <th style={vth}>#</th>
+                  <th style={{ ...vth, textAlign: "right" }}>Lat</th>
+                  <th style={{ ...vth, textAlign: "right" }}>Lon</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pts.map((p, j) => (
+                  <tr key={j}>
+                    <td style={vtd}>{j + 1}</td>
+                    <td style={{ ...vtd, textAlign: "right" }}>{coord6(p[1])}</td>
+                    <td style={{ ...vtd, textAlign: "right" }}>{coord6(p[0])}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </details>
+        );
+      })}
+    </Section>
+  );
+}
+
+function Section({ title, children }: { title: React.ReactNode; children: React.ReactNode }) {
   return (
     <section style={{ marginBottom: 18 }}>
       <h3

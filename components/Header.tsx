@@ -6,7 +6,7 @@ import { useStore } from "@/lib/store";
 import { CroquiButton } from "./CroquiButton";
 
 export function Header() {
-  const drawnFeature = useStore((s) => s.drawnFeature);
+  const hasDrawn = useStore((s) => s.drawnFeatures.length > 0);
 
   return (
     <header
@@ -56,7 +56,7 @@ export function Header() {
         </div>
       </div>
 
-      <CroquiButton enabled={!!drawnFeature} />
+      <CroquiButton enabled={hasDrawn} />
     </header>
   );
 }

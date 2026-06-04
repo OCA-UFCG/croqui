@@ -2,6 +2,7 @@
 // the WebSIG pattern — same shape, much smaller surface).
 
 import { create } from "zustand";
+import type { FeatureCollection } from "geojson";
 import type {
   DrawMode,
   DrawnFeature,
@@ -13,11 +14,11 @@ import { RASTER_LAYERS, VECTOR_LAYERS } from "@/config/layers";
 import { DEFAULT_BASEMAP_ID } from "@/config/basemaps";
 
 interface StoreState {
-  // ─── Drawing ──────────────────────────────────────────────────────────────
+  // ─── Drawing (the user may draw several polygons) ──────────────────────────
   drawMode: DrawMode;
-  drawnFeature: DrawnFeature | null;
+  drawnFeatures: DrawnFeature[];
   setDrawMode: (mode: DrawMode) => void;
-  setDrawnFeature: (f: DrawnFeature | null) => void;
+  setDrawnFeatures: (features: DrawnFeature[]) => void;
   clearDrawing: () => void;
 
   // ─── Results ──────────────────────────────────────────────────────────────
@@ -31,9 +32,13 @@ interface StoreState {
   selectedMunCode: string | null;
   setSelectedMunCode: (code: string | null) => void;
 
-  // ─── Imported polygon (consumed by MapView → MapboxDraw) ──────────────────
-  pendingImport: DrawnFeature | null;
-  setPendingImport: (f: DrawnFeature | null) => void;
+  // ─── Imported polygons (consumed by MapView → MapboxDraw) ─────────────────
+  pendingImport: DrawnFeature[] | null;
+  setPendingImport: (f: DrawnFeature[] | null) => void;
+
+  // ─── Thematic overlay data (static GeoJSON shared by map + stats) ──────────
+  overlayData: Record<string, FeatureCollection>;
+  setOverlayData: (id: string, fc: FeatureCollection) => void;
 
   // ─── Layers (visibility, opacity, tile URLs) ──────────────────────────────
   layerVisibility: LayerVisibility;
@@ -74,11 +79,11 @@ for (const r of RASTER_LAYERS) {
 
 export const useStore = create<StoreState>((set) => ({
   drawMode: "idle",
-  drawnFeature: null,
+  drawnFeatures: [],
   setDrawMode: (drawMode) => set({ drawMode }),
-  setDrawnFeature: (drawnFeature) => set({ drawnFeature }),
+  setDrawnFeatures: (drawnFeatures) => set({ drawnFeatures }),
   clearDrawing: () =>
-    set({ drawnFeature: null, results: null, drawMode: "idle" }),
+    set({ drawnFeatures: [], results: null, drawMode: "idle" }),
 
   results: null,
   resultsLoading: false,
@@ -94,6 +99,10 @@ export const useStore = create<StoreState>((set) => ({
 
   pendingImport: null,
   setPendingImport: (pendingImport) => set({ pendingImport }),
+
+  overlayData: {},
+  setOverlayData: (id, fc) =>
+    set((state) => ({ overlayData: { ...state.overlayData, [id]: fc } })),
 
   layerVisibility: initialVisibility,
   layerOpacity: initialOpacity,

@@ -1,6 +1,6 @@
 // Basemaps as uniform raster XYZ tiles. Treating every provider the same way
 // keeps MapView simple: switching is just a raster source/layer swap — no style
-// diff, no re-adding the municípios / IDT layers on top.
+// diff, no re-adding the municípios / overlay layers on top.
 
 export interface Basemap {
   id: string;

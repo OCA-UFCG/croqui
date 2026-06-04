@@ -1,7 +1,10 @@
 "use client";
 
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from "recharts";
+// Distribuição por UF — barras horizontais em HTML puro (sem recharts), pra não
+// depender de medição de container (que gerava o aviso width(-1)) nem da lib.
+
 import { theme } from "@/config/theme";
+import { formatPct } from "@/lib/format";
 import type { MunicipioOverlay } from "@/types";
 
 interface OverlayChartProps {
@@ -22,53 +25,67 @@ const UF_COLORS: Record<string, string> = {
 };
 
 export function OverlayChart({ overlay }: OverlayChartProps) {
-  // Aggregate the (already-approximate) pctOfDrawn by UF
   const byUf = new Map<string, number>();
   for (const m of overlay) {
     byUf.set(m.NM_UF, (byUf.get(m.NM_UF) ?? 0) + m.pctOfDrawn);
   }
-  const data = Array.from(byUf, ([uf, pct]) => ({ uf, pct }))
-    .sort((a, b) => b.pct - a.pct);
+  const data = Array.from(byUf, ([uf, pct]) => ({ uf, pct })).sort(
+    (a, b) => b.pct - a.pct
+  );
+  if (data.length === 0) return null;
+  const max = Math.max(...data.map((d) => d.pct), 1);
 
   return (
-    <div style={{ width: "100%", height: Math.max(120, data.length * 22 + 16) }}>
-      <ResponsiveContainer width="100%" height="100%">
-        <BarChart
-          data={data}
-          layout="vertical"
-          margin={{ top: 4, right: 8, bottom: 4, left: 4 }}
+    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+      {data.map((d) => (
+        <div
+          key={d.uf}
+          style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11 }}
         >
-          <XAxis
-            type="number"
-            hide
-            domain={[0, "dataMax"]}
-          />
-          <YAxis
-            type="category"
-            dataKey="uf"
-            tick={{ fontSize: 11, fill: theme.colors.textMuted, fontFamily: theme.font.ui }}
-            axisLine={false}
-            tickLine={false}
-            width={92}
-          />
-          <Tooltip
-            cursor={{ fill: theme.colors.panelMuted }}
-            contentStyle={{
-              fontSize: 11,
-              fontFamily: theme.font.ui,
-              padding: "4px 8px",
-              border: `1px solid ${theme.colors.border}`,
-              borderRadius: 6,
+          <span
+            style={{
+              width: 92,
+              flexShrink: 0,
+              color: theme.colors.textMuted,
+              whiteSpace: "nowrap",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
             }}
-            formatter={(v) => [`~${Number(v).toFixed(0)}%`, "Sobreposição"]}
-          />
-          <Bar dataKey="pct" radius={[2, 2, 2, 2]}>
-            {data.map((d) => (
-              <Cell key={d.uf} fill={UF_COLORS[d.uf] ?? theme.colors.sand} />
-            ))}
-          </Bar>
-        </BarChart>
-      </ResponsiveContainer>
+            title={d.uf}
+          >
+            {d.uf}
+          </span>
+          <div
+            style={{
+              flex: 1,
+              height: 12,
+              background: theme.colors.panelMuted,
+              borderRadius: 3,
+              overflow: "hidden",
+            }}
+          >
+            <div
+              style={{
+                width: `${(d.pct / max) * 100}%`,
+                height: "100%",
+                background: UF_COLORS[d.uf] ?? theme.colors.sand,
+                borderRadius: 3,
+              }}
+            />
+          </div>
+          <span
+            style={{
+              width: 48,
+              textAlign: "right",
+              flexShrink: 0,
+              fontFamily: theme.font.mono,
+              color: theme.colors.textMuted,
+            }}
+          >
+            {formatPct(d.pct)}
+          </span>
+        </div>
+      ))}
     </div>
   );
 }

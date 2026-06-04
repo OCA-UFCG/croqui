@@ -148,24 +148,28 @@ export function LayersPanel() {
               />
             ))}
 
-            <GroupHeader title="Raster" />
-            {RASTER_LAYERS.map((r) => (
-              <LayerRow
-                key={r.id}
-                id={r.id}
-                name={r.name}
-                description={r.description}
-                color={r.classes[0].color}
-                gradient={r.classes.map((c) => c.color)}
-                visible={visibility[r.id] ?? false}
-                opacity={opacity[r.id] ?? 100}
-                onToggle={() => toggleLayer(r.id)}
-                onOpacity={(o) => setOpacity(r.id, o)}
-                kind="raster"
-                loading={!!rasterLoading[r.id]}
-                error={rasterError[r.id] ?? null}
-              />
-            ))}
+            {RASTER_LAYERS.length > 0 && (
+              <>
+                <GroupHeader title="Raster" />
+                {RASTER_LAYERS.map((r) => (
+                  <LayerRow
+                    key={r.id}
+                    id={r.id}
+                    name={r.name}
+                    description={r.description}
+                    color={r.classes[0].color}
+                    gradient={r.classes.map((c) => c.color)}
+                    visible={visibility[r.id] ?? false}
+                    opacity={opacity[r.id] ?? 100}
+                    onToggle={() => toggleLayer(r.id)}
+                    onOpacity={(o) => setOpacity(r.id, o)}
+                    kind="raster"
+                    loading={!!rasterLoading[r.id]}
+                    error={rasterError[r.id] ?? null}
+                  />
+                ))}
+              </>
+            )}
           </div>
         </div>
       )}

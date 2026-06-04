@@ -12,7 +12,6 @@
     "lint": "eslint"
   },
   "dependencies": {
-    "@geomatico/maplibre-cog-protocol": "^0.8.0",
     "@mapbox/mapbox-gl-draw": "^1.5.1",
     "@turf/area": "^7.3.5",
     "@turf/bbox": "^7.3.5",
@@ -21,14 +20,14 @@
     "@turf/helpers": "^7.3.5",
     "@turf/intersect": "^7.3.5",
     "@turf/length": "^7.3.5",
-    "geotiff": "^3.0.5",
-    "html2canvas": "^1.4.1",
+    "@turf/union": "^7.3.5",
+    "jspdf": "^4.2.1",
+    "jspdf-autotable": "^5.0.8",
     "maplibre-gl": "^5.24.0",
     "next": "16.2.6",
     "react": "19.2.4",
     "react-dom": "19.2.4",
     "react-icons": "^5.6.0",
-    "recharts": "^3.8.1",
     "zustand": "^5.0.13"
   },
   "devDependencies": {

@@ -40,9 +40,18 @@ yarn-error.log*
 gen-lang-client-*.json
 
 # raw raster inputs live outside public/ so they aren't copied into the static
-# export. Only the generated COG (public/data/raster/idt_caatinga_cog.tif) ships.
+# export. (The IDT COG was removed; this stays for any future raster source.)
 /raster_src/
 public/data/raster/_*_tmp.tif
+
+# raw vector inputs (gpkg / shapefile / large geojson) for the thematic layers —
+# terras indígenas, quilombolas, assentamentos, imóveis rurais. Kept outside
+# public/ so the heavy originals never ship; only the clipped GeoJSON in
+# public/data/ is committed.
+/data_src/
+
+# Claude Code local config (preview launch.json, local settings)
+/.claude/
 
 # vercel
 .vercel

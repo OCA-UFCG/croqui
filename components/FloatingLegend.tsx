@@ -4,21 +4,20 @@ import { useState } from "react";
 import { FaChevronDown, FaChevronUp } from "react-icons/fa";
 import { theme } from "@/config/theme";
 import { useStore } from "@/lib/store";
-import { IDT_CAATINGA, VECTOR_LAYERS } from "@/config/layers";
+import { VECTOR_LAYERS, OVERLAY_LAYERS } from "@/config/layers";
 
 const MUN = VECTOR_LAYERS[0];
 
 export function FloatingLegend() {
   const [collapsed, setCollapsed] = useState(false);
   const visibility = useStore((s) => s.layerVisibility);
-  const drawnFeature = useStore((s) => s.drawnFeature);
+  const hasDrawn = useStore((s) => s.drawnFeatures.length > 0);
 
   const munVisible = visibility[MUN.id] !== false;
-  const idtVisible = !!visibility[IDT_CAATINGA.id];
-  const hasDrawn = !!drawnFeature;
+  const visibleOverlays = OVERLAY_LAYERS.filter((l) => visibility[l.id]);
 
   // Hide legend completely if there's literally nothing to show
-  if (!munVisible && !idtVisible && !hasDrawn) return null;
+  if (!munVisible && !hasDrawn && visibleOverlays.length === 0) return null;
 
   return (
     <div
@@ -73,52 +72,19 @@ export function FloatingLegend() {
             />
           )}
 
+          {visibleOverlays.map((l) => (
+            <LegendItem
+              key={l.id}
+              swatch={<FillBox color={l.color} border={l.color} />}
+              label={l.shortName || l.name}
+            />
+          ))}
+
           {hasDrawn && (
             <LegendItem
               swatch={<FillBox color={theme.colors.drawnYellow} border={theme.colors.drawnYellowDark} />}
               label="Área desenhada"
             />
-          )}
-
-          {idtVisible && (
-            <div>
-              <div
-                style={{
-                  fontSize: 11,
-                  fontWeight: 500,
-                  color: theme.colors.text,
-                  marginBottom: 4,
-                }}
-              >
-                {IDT_CAATINGA.shortName}
-              </div>
-              <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                {IDT_CAATINGA.classes.map((c) => (
-                  <div
-                    key={c.value}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 6,
-                      fontSize: 10.5,
-                      color: theme.colors.textMuted,
-                    }}
-                  >
-                    <span
-                      style={{
-                        display: "inline-block",
-                        width: 14,
-                        height: 10,
-                        background: c.color,
-                        borderRadius: 2,
-                        flexShrink: 0,
-                      }}
-                    />
-                    {c.label}
-                  </div>
-                ))}
-              </div>
-            </div>
           )}
         </div>
       )}

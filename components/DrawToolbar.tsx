@@ -9,7 +9,7 @@ import { ImportVerticesModal } from "./ImportVerticesModal";
 export function DrawToolbar() {
   const drawMode = useStore((s) => s.drawMode);
   const setDrawMode = useStore((s) => s.setDrawMode);
-  const drawnFeature = useStore((s) => s.drawnFeature);
+  const hasDrawn = useStore((s) => s.drawnFeatures.length > 0);
   const clearDrawing = useStore((s) => s.clearDrawing);
   const [importOpen, setImportOpen] = useState(false);
 
@@ -58,7 +58,7 @@ export function DrawToolbar() {
       <button
         type="button"
         onClick={clearDrawing}
-        disabled={!drawnFeature && !isDrawing}
+        disabled={!hasDrawn && !isDrawing}
         className="ui-press"
         style={{
           display: "flex",
@@ -68,11 +68,11 @@ export function DrawToolbar() {
           border: "none",
           borderRadius: theme.radius.md,
           background: "transparent",
-          color: drawnFeature || isDrawing ? theme.colors.danger : theme.colors.textFaint,
+          color: hasDrawn || isDrawing ? theme.colors.danger : theme.colors.textFaint,
           fontSize: 13,
           fontWeight: 500,
           fontFamily: theme.font.ui,
-          cursor: drawnFeature || isDrawing ? "pointer" : "not-allowed",
+          cursor: hasDrawn || isDrawing ? "pointer" : "not-allowed",
         }}
         title="Limpar"
       >

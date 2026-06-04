@@ -13,8 +13,12 @@ import { getBasemap } from "@/config/basemaps";
 import { theme } from "@/config/theme";
 import { useStore } from "@/lib/store";
 import type { DrawnFeature, MunicipiosCollection } from "@/types";
-import { IDT_CAATINGA } from "@/config/layers";
-import { registerIdtCog, idtCogUrl } from "@/lib/idtCog";
+import {
+  OVERLAY_LAYERS,
+  STATIC_OVERLAY_LAYERS,
+  WFS_OVERLAY_LAYERS,
+} from "@/config/layers";
+import { fetchCarFeatures, ufsFromNames } from "@/lib/carWfs";
 import { setMapInstance } from "@/lib/mapInstance";
 import { SearchBar } from "./SearchBar";
 import { DrawToolbar } from "./DrawToolbar";
@@ -42,12 +46,27 @@ const MUN_FILL_LAYER = "municipios-c5-fill";
 const MUN_OUTLINE_LAYER = "municipios-c5-outline";
 const MUN_HIGHLIGHT_LAYER = "municipios-c5-highlight";
 
-const IDT_LAYER_ID = IDT_CAATINGA.id; // matches config/layers.ts id
-const IDT_SOURCE_ID = "idt-caatinga-cog";
-const IDT_RASTER_LAYER = "idt-caatinga-raster";
-
 const BASEMAP_SOURCE_ID = "basemap";
 const BASEMAP_LAYER_ID = "basemap-raster";
+
+// Overlay (thematic) layer id helpers + the single live CAR layer config.
+const ovSrc = (id: string) => `ov-${id}`;
+const ovFill = (id: string) => `ov-${id}-fill`;
+const ovLine = (id: string) => `ov-${id}-line`;
+const CAR = WFS_OVERLAY_LAYERS[0];
+
+/** First mapbox-gl-draw layer id, so overlays insert *below* the drawing. */
+function drawBeforeId(map: MaplibreMap): string | undefined {
+  return map.getStyle().layers.find((l) => l.id.startsWith("gl-draw"))?.id;
+}
+
+/** Axis-aligned bbox overlap test ([minx,miny,maxx,maxy]). */
+function boxesOverlap(
+  a: [number, number, number, number],
+  b: [number, number, number, number]
+): boolean {
+  return a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
+}
 
 /**
  * Run `cb` as soon as the map can accept addSource/addLayer — i.e. once
@@ -59,13 +78,19 @@ const BASEMAP_LAYER_ID = "basemap-raster";
  * Polling sidesteps all three. Gives up silently after ~15 s.
  */
 function whenStyleReady(map: MaplibreMap, cb: () => void): void {
+  // Bail if the map was destroyed (e.g. HMR/unmount) — otherwise the poll would
+  // keep calling into a removed map and MapLibre logs "There is no style…".
+  const removed = () => (map as unknown as { _removed?: boolean })._removed === true;
+  if (removed()) return;
   if (map.isStyleLoaded()) {
     cb();
     return;
   }
   let tries = 0;
   const id = window.setInterval(() => {
-    if (map.isStyleLoaded()) {
+    if (removed()) {
+      window.clearInterval(id);
+    } else if (map.isStyleLoaded()) {
       window.clearInterval(id);
       cb();
     } else if (tries++ > 150) {
@@ -84,11 +109,12 @@ export function MapView({ municipios }: MapViewProps) {
   const mapRef = useRef<MaplibreMap | null>(null);
   const drawRef = useRef<MapboxDraw | null>(null);
   const hoveredCodeRef = useRef<string | null>(null);
+  const loadCarRef = useRef<(() => void) | null>(null);
 
-  const setDrawnFeature = useStore((s) => s.setDrawnFeature);
+  const setDrawnFeatures = useStore((s) => s.setDrawnFeatures);
   const drawMode = useStore((s) => s.drawMode);
   const setDrawMode = useStore((s) => s.setDrawMode);
-  const clearSignal = useStore((s) => s.drawnFeature); // re-render trigger only
+  const drawnCount = useStore((s) => s.drawnFeatures.length); // clear trigger
   const setSelectedMunCode = useStore((s) => s.setSelectedMunCode);
   const selectedMunCode = useStore((s) => s.selectedMunCode);
   const pendingImport = useStore((s) => s.pendingImport);
@@ -97,6 +123,8 @@ export function MapView({ municipios }: MapViewProps) {
   const layerVisibility = useStore((s) => s.layerVisibility);
   const layerOpacity = useStore((s) => s.layerOpacity);
   const basemapId = useStore((s) => s.basemapId);
+  const overlayData = useStore((s) => s.overlayData);
+  const carVisible = useStore((s) => (CAR ? !!s.layerVisibility[CAR.id] : false));
 
   // ─── Init map once ─────────────────────────────────────────────────────────
   useEffect(() => {
@@ -121,7 +149,6 @@ export function MapView({ municipios }: MapViewProps) {
     } as any;
 
     maplibregl.prewarm();
-    registerIdtCog(); // adds the cog:// protocol + IDT color function (idempotent)
 
     const map = new maplibregl.Map({
       container: containerRef.current,
@@ -175,25 +202,19 @@ export function MapView({ municipios }: MapViewProps) {
     // mapbox-gl-draw expects IControl shape that maplibre also implements.
     map.addControl(draw as unknown as maplibregl.IControl, "top-right");
 
-    const onDrawChange = () => {
-      const fc = draw.getAll();
-      if (fc.features.length === 0) {
-        setDrawnFeature(null);
-        return;
-      }
-      // Keep only the most recent polygon (single-drawing app)
-      const last = fc.features[fc.features.length - 1] as unknown as DrawnFeature;
-      if (last.geometry.type !== "Polygon") return;
-      // Remove older features so the user sees only one
-      if (fc.features.length > 1) {
-        fc.features.slice(0, -1).forEach((f) => draw.delete(String(f.id)));
-      }
-      setDrawnFeature(last);
+    // Sync ALL drawn polygons to the store (the user may draw several).
+    const syncDrawn = () => {
+      const polys = draw
+        .getAll()
+        .features.filter(
+          (f) => f.geometry?.type === "Polygon"
+        ) as unknown as DrawnFeature[];
+      setDrawnFeatures(polys);
     };
 
-    map.on("draw.create", onDrawChange);
-    map.on("draw.update", onDrawChange);
-    map.on("draw.delete", () => setDrawnFeature(null));
+    map.on("draw.create", syncDrawn);
+    map.on("draw.update", syncDrawn);
+    map.on("draw.delete", syncDrawn);
     map.on("draw.modechange", (e: { mode: string }) => {
       if (e.mode === "simple_select" || e.mode === "direct_select") setDrawMode("idle");
     });
@@ -226,7 +247,7 @@ export function MapView({ municipios }: MapViewProps) {
         maxzoom: basemap.maxZoom,
       });
       // Insert just above the background layer so every other layer (municípios,
-      // IDT, drawing) stays on top.
+      // overlay layers, drawing) stays on top.
       const beforeId = map.getLayer("background")
         ? map.getStyle().layers.find((l) => l.id !== "background")?.id
         : map.getStyle().layers[0]?.id;
@@ -364,32 +385,37 @@ export function MapView({ municipios }: MapViewProps) {
     }
   }, [drawMode]);
 
-  // ─── Clear drawing when store says so ─────────────────────────────────────
+  // ─── Clear MapboxDraw when the store empties (e.g. the "Limpar" button) ────
   useEffect(() => {
     const draw = drawRef.current;
     if (!draw) return;
-    if (clearSignal === null) {
-      draw.deleteAll();
-    }
-  }, [clearSignal]);
+    if (drawnCount === 0) draw.deleteAll();
+  }, [drawnCount]);
 
-  // ─── Consume an imported polygon → load it into MapboxDraw + fit ──────────
+  // ─── Consume imported polygon(s) → ADD to MapboxDraw + fit ─────────────────
+  // Appends (doesn't replace) so importing complements hand-drawn polygons, and
+  // a single import may carry several polygons.
   useEffect(() => {
-    if (!pendingImport) return;
+    if (!pendingImport || pendingImport.length === 0) return;
     const draw = drawRef.current;
     const map = mapRef.current;
     if (!draw || !map) return;
 
-    draw.deleteAll();
-    draw.add(pendingImport);
+    pendingImport.forEach((f) => draw.add(f)); // programmatic add → no draw.create…
     setDrawMode("idle");
-    setDrawnFeature(pendingImport);
+    const polys = draw
+      .getAll()
+      .features.filter(
+        (f) => f.geometry?.type === "Polygon"
+      ) as unknown as DrawnFeature[];
+    setDrawnFeatures(polys); // …so sync the store manually
 
-    const bb = bbox(pendingImport) as [number, number, number, number];
+    const fc = { type: "FeatureCollection" as const, features: pendingImport };
+    const bb = bbox(fc) as [number, number, number, number];
     map.fitBounds(bb, { padding: 80, duration: 600, maxZoom: 13 });
 
     setPendingImport(null);
-  }, [pendingImport, setDrawnFeature, setDrawMode, setPendingImport]);
+  }, [pendingImport, setDrawnFeatures, setDrawMode, setPendingImport]);
 
   // ─── React to municipios visibility / opacity ─────────────────────────────
   useEffect(() => {
@@ -406,46 +432,133 @@ export function MapView({ municipios }: MapViewProps) {
     }
   }, [layerVisibility, layerOpacity]);
 
-  // ─── React to IDT (COG) visibility / opacity ─────────────────────────────
-  // The cog:// protocol renders tiles client-side from the static COG — no
-  // fetch, no loading/error state, no tile-URL cache needed.
+  // ─── Static thematic overlay layers (fill + outline) ──────────────────────
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    const visible = !!layerVisibility[IDT_LAYER_ID];
-    const op = (layerOpacity[IDT_LAYER_ID] ?? 100) / 100;
-
-    const ensureSourceAndLayer = () => {
-      if (!map.getSource(IDT_SOURCE_ID)) {
-        map.addSource(IDT_SOURCE_ID, {
-          type: "raster",
-          url: idtCogUrl(),
-          tileSize: 256,
-        });
-      }
-      if (!map.getLayer(IDT_RASTER_LAYER)) {
-        const beforeId = map.getLayer(MUN_FILL_LAYER) ? MUN_FILL_LAYER : undefined;
+    const add = () => {
+      for (const l of STATIC_OVERLAY_LAYERS) {
+        const fc = overlayData[l.id];
+        if (!fc || map.getSource(ovSrc(l.id))) continue;
+        map.addSource(ovSrc(l.id), { type: "geojson", data: fc, promoteId: l.promoteId });
+        const beforeId = drawBeforeId(map);
+        const st = useStore.getState();
+        const vis0: "visible" | "none" = st.layerVisibility[l.id] ? "visible" : "none";
+        const op0 = (st.layerOpacity[l.id] ?? 100) / 100;
         map.addLayer(
-          {
-            id: IDT_RASTER_LAYER,
-            type: "raster",
-            source: IDT_SOURCE_ID,
-            paint: { "raster-opacity": op },
-          },
+          { id: ovFill(l.id), type: "fill", source: ovSrc(l.id), layout: { visibility: vis0 }, paint: { "fill-color": l.color, "fill-opacity": 0.3 * op0 } },
           beforeId
         );
-      } else {
-        map.setPaintProperty(IDT_RASTER_LAYER, "raster-opacity", op);
-        map.setLayoutProperty(IDT_RASTER_LAYER, "visibility", "visible");
+        map.addLayer(
+          { id: ovLine(l.id), type: "line", source: ovSrc(l.id), layout: { visibility: vis0 }, paint: { "line-color": l.color, "line-width": 1.2, "line-opacity": op0 } },
+          beforeId
+        );
       }
     };
+    whenStyleReady(map, add);
+  }, [overlayData]);
 
-    if (visible) {
-      whenStyleReady(map, ensureSourceAndLayer);
-    } else if (map.getLayer(IDT_RASTER_LAYER)) {
-      map.setLayoutProperty(IDT_RASTER_LAYER, "visibility", "none");
+  // ─── CAR (imóveis rurais) — live WFS per UF, loaded by viewport ────────────
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !CAR || !municipios) return;
+
+    // Precompute each municipality's bbox + UF once, to pick UF(s) per viewport.
+    const munBoxes = municipios.features.map((f) => ({
+      uf: f.properties.NM_UF,
+      bb: bbox(f) as [number, number, number, number],
+    }));
+
+    const ensure = () => {
+      if (map.getSource(ovSrc(CAR.id))) return;
+      map.addSource(ovSrc(CAR.id), {
+        type: "geojson",
+        data: { type: "FeatureCollection", features: [] },
+        promoteId: CAR.promoteId,
+      });
+      const beforeId = drawBeforeId(map);
+      const st = useStore.getState();
+      const vis0: "visible" | "none" = st.layerVisibility[CAR.id] ? "visible" : "none";
+      const op0 = (st.layerOpacity[CAR.id] ?? 100) / 100;
+      map.addLayer(
+        { id: ovFill(CAR.id), type: "fill", source: ovSrc(CAR.id), layout: { visibility: vis0 }, paint: { "fill-color": CAR.color, "fill-opacity": 0.3 * op0 } },
+        beforeId
+      );
+      map.addLayer(
+        { id: ovLine(CAR.id), type: "line", source: ovSrc(CAR.id), layout: { visibility: vis0 }, paint: { "line-color": CAR.color, "line-width": 0.8, "line-opacity": op0 } },
+        beforeId
+      );
+    };
+    whenStyleReady(map, ensure);
+
+    let ctrl: AbortController | null = null;
+    let debounce: number | undefined;
+
+    const load = () => {
+      const src = map.getSource(ovSrc(CAR.id)) as maplibregl.GeoJSONSource | undefined;
+      if (!src) return;
+      const visible = !!useStore.getState().layerVisibility[CAR.id];
+      if (!visible || map.getZoom() < (CAR.minZoomForLoad ?? 12)) {
+        src.setData({ type: "FeatureCollection", features: [] });
+        return;
+      }
+      const b = map.getBounds();
+      const vb: [number, number, number, number] = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
+      const ufs = ufsFromNames(munBoxes.filter((m) => boxesOverlap(m.bb, vb)).map((m) => m.uf));
+      if (ufs.length === 0) {
+        src.setData({ type: "FeatureCollection", features: [] });
+        return;
+      }
+      const bboxStr = `${vb[0]},${vb[1]},${vb[2]},${vb[3]},EPSG:4326`;
+      ctrl?.abort();
+      ctrl = new AbortController();
+      fetchCarFeatures(CAR.wfsUrl!, CAR.wfsTypePrefix!, ufs, bboxStr, CAR.maxFeatures ?? 4000, ctrl.signal)
+        .then((features) => {
+          const s = map.getSource(ovSrc(CAR.id)) as maplibregl.GeoJSONSource | undefined;
+          s?.setData({ type: "FeatureCollection", features });
+        })
+        .catch((err: Error) => {
+          if (err.name !== "AbortError") console.warn("[CAR WFS]", err.message);
+        });
+    };
+
+    const onMoveEnd = () => {
+      if (debounce) window.clearTimeout(debounce);
+      debounce = window.setTimeout(load, 400);
+    };
+    map.on("moveend", onMoveEnd);
+    loadCarRef.current = load; // let the toggle effect kick a load immediately
+
+    return () => {
+      map.off("moveend", onMoveEnd);
+      if (debounce) window.clearTimeout(debounce);
+      ctrl?.abort();
+      loadCarRef.current = null;
+    };
+  }, [municipios]);
+
+  // Kick a CAR load right when the layer is toggled on (not only on moveend).
+  useEffect(() => {
+    loadCarRef.current?.();
+  }, [carVisible]);
+
+  // ─── Overlay layers visibility / opacity (static + CAR) ───────────────────
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    for (const l of OVERLAY_LAYERS) {
+      const vis = layerVisibility[l.id] ? "visible" : "none";
+      const op = (layerOpacity[l.id] ?? 100) / 100;
+      if (map.getLayer(ovFill(l.id))) {
+        map.setLayoutProperty(ovFill(l.id), "visibility", vis);
+        map.setPaintProperty(ovFill(l.id), "fill-opacity", 0.3 * op);
+      }
+      if (map.getLayer(ovLine(l.id))) {
+        map.setLayoutProperty(ovLine(l.id), "visibility", vis);
+        map.setPaintProperty(ovLine(l.id), "line-opacity", op);
+      }
     }
-  }, [layerVisibility, layerOpacity]);
+  }, [layerVisibility, layerOpacity, overlayData, municipios]);
 
   // ─── Highlight selected municipality + fit to it ──────────────────────────
   const lastSelectedRef = useRef<string | null>(null);
@@ -492,7 +605,7 @@ export function MapView({ municipios }: MapViewProps) {
 // ─── Drawing styles ──────────────────────────────────────────────────────────
 // Yellow polygon with a dark halo behind the stroke. The halo (drawnHalo)
 // is rendered first and slightly wider, so the bright yellow stroke on top
-// stays legible against any underlying colour (red municipios + IDT raster).
+// stays legible against any underlying colour (red municipios, satellite, etc).
 const drawStyles = [
   // Fill — light, just a tint so the area is visible
   {

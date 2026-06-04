@@ -12,13 +12,18 @@ interface ImportVerticesModalProps {
   onClose: () => void;
 }
 
-const PLACEHOLDER = `Cole uma coordenada por linha (lat, lon):
+const PLACEHOLDER = `Uma coordenada por linha (lat, lon).
+Deixe uma LINHA EM BRANCO entre polígonos:
+
 -7.36, -35.30
 -7.36, -35.25
 -7.42, -35.25
--7.42, -35.30
 
-Ou cole/importe um GeoJSON.`;
+-8.10, -37.20
+-8.10, -37.10
+-8.18, -37.15
+
+Ou cole/importe um GeoJSON (Polygon, MultiPolygon ou vários features).`;
 
 export function ImportVerticesModal({ open, onClose }: ImportVerticesModalProps) {
   const setPendingImport = useStore((s) => s.setPendingImport);
@@ -44,8 +49,8 @@ export function ImportVerticesModal({ open, onClose }: ImportVerticesModalProps)
 
   const onSubmit = () => {
     try {
-      const feature = parseVerticesInput(text);
-      setPendingImport(feature);
+      const features = parseVerticesInput(text);
+      setPendingImport(features);
       reset();
       onClose();
     } catch (err) {
@@ -180,8 +185,10 @@ export function ImportVerticesModal({ open, onClose }: ImportVerticesModalProps)
           </div>
 
           <p style={{ margin: "12px 0 0", fontSize: 11, color: theme.colors.textFaint, lineHeight: 1.5 }}>
-            Texto: uma coordenada por linha em <strong>lat, lon</strong> (graus
-            decimais). Arquivo: GeoJSON (.geojson/.json) ou CSV/TXT de lat,lon.
+            Texto/CSV: uma coordenada por linha em <strong>lat, lon</strong>;
+            uma <strong>linha em branco</strong> separa cada polígono. GeoJSON
+            (Polygon/MultiPolygon/vários features) também vale. A importação
+            <strong> soma</strong> ao que já está desenhado.
           </p>
 
           {error && (

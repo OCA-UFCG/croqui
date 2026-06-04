@@ -19,11 +19,16 @@ export type MunicipioFeature = Feature<Polygon | MultiPolygon, MunicipioProps>;
 export type MunicipiosCollection = FeatureCollection<Polygon | MultiPolygon, MunicipioProps>;
 
 export interface GeometryStats {
+  /** Total area across all drawn polygons, in hectares. */
   areaHa: number;
+  /** Sum of every ring length across all polygons, in km. */
   perimeterKm: number;
-  centroid: [number, number]; // [lon, lat]
+  centroid: [number, number]; // [lon, lat] of the combined geometry
   bbox: [number, number, number, number];
+  /** Sum of vertices across all polygons. */
   vertexCount: number;
+  /** Number of polygons the user has drawn. */
+  polygonCount: number;
 }
 
 export interface MunicipioOverlay {
@@ -36,27 +41,54 @@ export interface MunicipioOverlay {
   pctOfDrawn: number;
 }
 
-/** Per-class breakdown from the IDT zonal analysis. */
-export interface IdtClassCount {
-  value: number;
-  label: string;
-  color: string;
-  /** Ground area of this class inside the polygon, in hectares. */
+/** One intersected feature inside a thematic overlay layer. */
+export interface LayerOverlayItem {
+  /** Display name (from the layer's `nameProp`), or a fallback label. */
+  name: string;
+  /** Intersection area in hectares (0 for point layers). */
   areaHa: number;
-  pct: number;
+  /** % of the drawn area that this feature covers (0 for point layers). */
+  pctOfDrawn: number;
 }
 
-export interface IdtStats {
-  classes: IdtClassCount[];
-  totalAreaHa: number;
+/**
+ * Result of crossing the drawn polygon(s) with one thematic vector layer
+ * (terras indígenas, quilombolas, assentamentos, imóveis rurais, …).
+ */
+export interface LayerOverlay {
+  layerId: string;
+  layerName: string;
+  color: string;
+  /** Geometry kind of the source layer — drives how stats are presented. */
+  kind: "polygon" | "point";
+  /** Number of features from the layer that the drawing touches. */
+  featureCount: number;
+  /** Total intersection area in hectares (polygon layers only). */
+  areaHa: number;
+  /** % of the drawn area covered by this layer (polygon layers only). */
+  pctOfDrawn: number;
+  /** Top intersected features, largest first. */
+  items: LayerOverlayItem[];
+  /** Async (WFS) layers: true while fetching. */
+  loading?: boolean;
+  /** Async layers: error message if the fetch failed. */
+  error?: string | null;
+  /** Optional muted footnote (e.g. a sample cap). */
+  note?: string;
 }
 
 export interface PolygonResults {
   geometry: GeometryStats;
-  overlay: MunicipioOverlay[];
-  idt: IdtStats | null;
-  idtError: string | null;
-  idtLoading: boolean;
+  /** Class-5 municipalities the drawing crosses (area inside each). */
+  municipios: MunicipioOverlay[];
+  /** Area of the drawing that falls OUTSIDE every C5 municipality (hectares). */
+  outsideAreaHa: number;
+  /** That outside area as a % of the total drawn area. */
+  outsidePct: number;
+  /** How many drawn polygons fall entirely outside the C5 municipalities. */
+  invalidCount: number;
+  /** Crossing stats per thematic vector layer. */
+  layers: LayerOverlay[];
 }
 
 export interface LayerVisibility {
