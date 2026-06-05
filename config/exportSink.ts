@@ -19,4 +19,5 @@ export const EXPORT_TOKEN =
 // em Script Properties (RECAPTCHA_SECRET) no Apps Script (lado servidor).
 // Vazio = sem captcha (o app funciona normalmente).
 export const RECAPTCHA_SITE_KEY =
-  process.env.NEXT_PUBLIC_RECAPTCHA_SITE_KEY?.trim() || "";
+  process.env.NEXT_PUBLIC_RECAPTCHA_SITE_KEY?.trim() ||
+  "6LcBew4tAAAAAMIP3-q43z1qJwzSApuu75WL2g5h";
