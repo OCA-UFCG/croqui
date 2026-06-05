@@ -12,3 +12,11 @@ export const EXPORT_WEBHOOK_URL =
 // Vazio = sem checagem de token.
 export const EXPORT_TOKEN =
   process.env.NEXT_PUBLIC_EXPORT_TOKEN?.trim() || "";
+
+// reCAPTCHA v2 (checkbox) — Site Key (PÚBLICA, pode ficar no cliente).
+// Crie em https://www.google.com/recaptcha/admin e registre os domínios
+// (localhost + o domínio do onrender). A chave SECRETA NÃO vai aqui — ela fica
+// em Script Properties (RECAPTCHA_SECRET) no Apps Script (lado servidor).
+// Vazio = sem captcha (o app funciona normalmente).
+export const RECAPTCHA_SITE_KEY =
+  process.env.NEXT_PUBLIC_RECAPTCHA_SITE_KEY?.trim() || "";

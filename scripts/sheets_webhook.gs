@@ -13,6 +13,11 @@
  *     Copie a URL que termina em "/exec".
  *  5. Cole essa URL em config/exportSink.ts (EXPORT_WEBHOOK_URL) do app.
  *
+ * reCAPTCHA (recomendado): em Configurações do projeto → Propriedades do script,
+ * adicione  RECAPTCHA_SECRET = <chave SECRETA v2 checkbox>.  A Site Key (pública)
+ * vai em RECAPTCHA_SITE_KEY no config/exportSink.ts. Sem o secret, a checagem é
+ * pulada (grava normalmente). Ao mudar Propriedades/código, reimplante a versão.
+ *
  * Cada export vira UMA NOVA ABA com os dados + a tabela de vértices, e uma
  * linha é adicionada na aba "Índice" (visão geral de todos os exports).
  *
@@ -30,6 +35,21 @@ function doPost(e) {
     var data = JSON.parse(e.postData.contents);
     if (TOKEN && data.token !== TOKEN) {
       return ContentService.createTextOutput("forbidden");
+    }
+
+    // reCAPTCHA (opcional): se RECAPTCHA_SECRET estiver nas Propriedades do script,
+    // exige um token válido verificado no Google antes de gravar.
+    var secret = PropertiesService.getScriptProperties().getProperty("RECAPTCHA_SECRET");
+    if (secret) {
+      var rc = data.recaptcha || "";
+      if (!rc) return ContentService.createTextOutput("forbidden: no recaptcha");
+      var verify = UrlFetchApp.fetch("https://www.google.com/recaptcha/api/siteverify", {
+        method: "post",
+        payload: { secret: secret, response: rc },
+        muteHttpExceptions: true,
+      });
+      var vr = JSON.parse(verify.getContentText());
+      if (!vr.success) return ContentService.createTextOutput("forbidden: recaptcha failed");
     }
 
     var ss = SpreadsheetApp.getActiveSpreadsheet();

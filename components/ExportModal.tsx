@@ -1,12 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { FaTimes, FaFilePdf, FaSpinner } from "react-icons/fa";
 import { theme } from "@/config/theme";
 import { useStore } from "@/lib/store";
 import { exportCroquiPdf } from "@/lib/exportPdf";
 import { saveCroquiExport, buildExportPayload, type ExportMeta } from "@/lib/saveExport";
+import { loadRecaptcha } from "@/lib/recaptcha";
+import { RECAPTCHA_SITE_KEY } from "@/config/exportSink";
 
 interface ExportModalProps {
   open: boolean;
@@ -22,11 +24,44 @@ export function ExportModal({ open, onClose }: ExportModalProps) {
   const [email, setEmail] = useState("");
   const [obs, setObs] = useState("");
   const [busy, setBusy] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+
+  const recaptchaRef = useRef<HTMLDivElement>(null);
+  const widgetIdRef = useRef<number | null>(null);
+
+  // Render the reCAPTCHA checkbox while the modal is open (if a Site Key is set).
+  useEffect(() => {
+    if (!open || !RECAPTCHA_SITE_KEY) return;
+    let cancelled = false;
+    loadRecaptcha()
+      .then((g) => {
+        if (cancelled || !recaptchaRef.current || widgetIdRef.current !== null) return;
+        widgetIdRef.current = g.render(recaptchaRef.current, {
+          sitekey: RECAPTCHA_SITE_KEY,
+          callback: (t: string) => setCaptchaToken(t),
+          "expired-callback": () => setCaptchaToken(null),
+          "error-callback": () => setCaptchaToken(null),
+        });
+      })
+      .catch(() => {
+        /* failed to load — submit stays blocked; check the console */
+      });
+    return () => {
+      cancelled = true;
+      widgetIdRef.current = null;
+      setCaptchaToken(null);
+    };
+  }, [open]);
 
   if (!open || typeof document === "undefined") return null;
 
+  const captchaOk = !RECAPTCHA_SITE_KEY || !!captchaToken;
   const canSubmit =
-    nome.trim().length > 0 && !!results && drawnFeatures.length > 0 && !busy;
+    nome.trim().length > 0 &&
+    !!results &&
+    drawnFeatures.length > 0 &&
+    !busy &&
+    captchaOk;
 
   const onSubmit = async () => {
     if (!results || drawnFeatures.length === 0) return;
@@ -40,7 +75,10 @@ export function ExportModal({ open, onClose }: ExportModalProps) {
     try {
       await exportCroquiPdf({ results, drawnFeatures, meta });
       // Fire-and-forget: register on the spreadsheet without blocking the PDF.
-      void saveCroquiExport(buildExportPayload(results, drawnFeatures, meta));
+      void saveCroquiExport({
+        ...buildExportPayload(results, drawnFeatures, meta),
+        recaptcha: captchaToken ?? "",
+      });
       onClose();
     } catch (err) {
       console.error("Croqui export failed", err);
@@ -136,6 +174,13 @@ export function ExportModal({ open, onClose }: ExportModalProps) {
               style={{ ...inputStyle, resize: "vertical" }}
             />
           </Field>
+
+          {RECAPTCHA_SITE_KEY && (
+            <div
+              ref={recaptchaRef}
+              style={{ display: "flex", justifyContent: "center", marginTop: 2 }}
+            />
+          )}
 
           <p style={{ margin: "2px 0 0", fontSize: 11, color: theme.colors.textFaint, lineHeight: 1.5 }}>
             Ao gerar, o PDF é baixado e as coordenadas do croqui podem ser
