@@ -30,6 +30,16 @@ function doGet() {
   return ContentService.createTextOutput("ok (GET)");
 }
 
+// Rode esta função UMA vez no editor (botão Run/▶) e conceda TODAS as permissões
+// — inclui "Conectar a um serviço externo" (UrlFetchApp), necessária pro siteverify
+// do reCAPTCHA. Sem isso a chamada falha e nada é gravado.
+function authorize() {
+  PropertiesService.getScriptProperties().getProperty("RECAPTCHA_SECRET");
+  SpreadsheetApp.getActiveSpreadsheet();
+  UrlFetchApp.fetch("https://www.google.com/recaptcha/api/siteverify?secret=x&response=x");
+  Logger.log("Autorizado com sucesso.");
+}
+
 function doPost(e) {
   try {
     var data = JSON.parse(e.postData.contents);
@@ -42,13 +52,14 @@ function doPost(e) {
     var secret = PropertiesService.getScriptProperties().getProperty("RECAPTCHA_SECRET");
     if (secret) {
       var rc = data.recaptcha || "";
-      if (!rc) return ContentService.createTextOutput("forbidden: no recaptcha");
+      if (!rc) { Logger.log("reCAPTCHA ausente no payload"); return ContentService.createTextOutput("forbidden: no recaptcha"); }
       var verify = UrlFetchApp.fetch("https://www.google.com/recaptcha/api/siteverify", {
         method: "post",
         payload: { secret: secret, response: rc },
         muteHttpExceptions: true,
       });
       var vr = JSON.parse(verify.getContentText());
+      Logger.log("siteverify: " + verify.getContentText());
       if (!vr.success) return ContentService.createTextOutput("forbidden: recaptcha failed");
     }
 
@@ -145,6 +156,7 @@ function doPost(e) {
 
     return ContentService.createTextOutput("ok");
   } catch (err) {
+    Logger.log("ERRO doPost: " + err);
     return ContentService.createTextOutput("error: " + err);
   }
 }
